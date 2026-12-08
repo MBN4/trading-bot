@@ -42,10 +42,16 @@ name: Daily BTCUSDT forward paper update
 #   - Failure alert: any failed/cancelled run opens (or comments on) one
 #     GitHub issue labelled daily-run-failure; the next successful run
 #     comments and closes it.
-#   - Late-run guard: the run logs its UTC start time and fails loudly if it
-#     started at or after 22:00 UTC (a commit after 24:00 UTC turns that
-#     candle into catch_up). The update itself still runs first, because
+#   - Late-run guard: the run logs its UTC start time. A run that starts at
+#     or after 22:00 UTC but commits nothing (the normal no-op backup case)
+#     only logs a warning. A run that actually COMMITS a new candle at or
+#     after 22:00 UTC fails loudly, because a commit after 24:00 UTC turns
+#     that candle into catch_up. The update itself still runs first, because
 #     skipping it could only lose credit, never gain it.
+#   - Serialized runs: the workflow-level concurrency group below (with
+#     cancel-in-progress: false) means two runs never touch the state at the
+#     same time. GitHub keeps at most one pending run per group, so an extra
+#     queued backup run may be cancelled before it starts; that is harmless.
 #
 # This workflow never fails loudly just because Binance has not published
 # the next archive yet (a normal daily occurrence) - `daily_paper.py
@@ -53,19 +59,24 @@ name: Daily BTCUSDT forward paper update
 
 on:
   schedule:
-    # Twice per day, well inside the "first UTC calendar day after candle
-    # close" window the project's contemporaneous-observation rule requires.
-    # GitHub often starts scheduled runs hours late (observed: 06:00 runs
-    # starting 13:11-15:40 UTC) and can drop them under load, so:
-    #   - minutes are off the top of the hour, where queueing is heaviest;
-    #   - the second time is a backup. If the first run already committed the
-    #     candle, it is a no-op ("fetched": false), and it makes no changes.
-    #     If the first run failed, a successful second run also closes the
-    #     daily-run-failure issue.
-    # Even a 10-hour delay on the 10:43 run still starts before the 22:00 UTC
-    # late-run cutoff below.
+    # Five slots per day, all well inside the "first UTC calendar day after
+    # candle close" window the project's contemporaneous-observation rule
+    # requires. GitHub often starts scheduled runs 8-13 hours late (observed:
+    # mostly 15:00-19:00 UTC) and can drop them under load (2026-12-01 had no
+    # run at all), so:
+    #   - minutes are off :00 and :30, where queueing is heaviest;
+    #   - every slot after the first is a backup. If an earlier run already
+    #     committed the candle, the later run is a no-op ("fetched": false):
+    #     auto-update only ever looks for last_processed_date + 1, and returns
+    #     before touching any state if that candle is not yet closed or not
+    #     yet published. It cannot re-record or alter history.
+    #   - the late slots (16:51, 19:37) mainly cover a day when the early ones
+    #     are dropped or delayed past the point of usefulness.
     - cron: "17 6 * * *"
     - cron: "43 10 * * *"
+    - cron: "29 13 * * *"
+    - cron: "51 16 * * *"
+    - cron: "37 19 * * *"
   workflow_dispatch:
     inputs:
       restore_from_run_id:
@@ -105,7 +116,7 @@ jobs:
           echo "start_utc=${start_utc}" >> "$GITHUB_OUTPUT"
           if [ "$start_sod" -ge "$cutoff_sod" ]; then
             echo "late=true" >> "$GITHUB_OUTPUT"
-            echo "::error title=Late daily run::This run started at ${start_utc}, at or after the ${LATE_RUN_CUTOFF_UTC} UTC cutoff. Any candle committed after 24:00 UTC is classified catch_up and earns no contemporaneous credit. The update will still be attempted, but this run will be marked failed. Check why the scheduled run was delayed or triggered late."
+            echo "::warning title=Late daily run start::This run started at ${start_utc}, at or after the ${LATE_RUN_CUTOFF_UTC} UTC cutoff. It will only be marked failed if it actually commits a new candle; a no-op run is fine."
           else
             echo "late=false" >> "$GITHUB_OUTPUT"
           fi
@@ -179,7 +190,23 @@ jobs:
           python3 paper.py --state-root paper_portfolios status --market crypto --symbol BTCUSDT --events 5
 
       - name: Run the unattended daily update
-        run: python3 daily_paper.py auto-update --state-root paper_portfolios
+        id: update
+        run: |
+          # Capture stdout (the JSON result) so we can tell whether this run
+          # actually committed a candle, while keeping the real exit status.
+          set +e
+          python3 daily_paper.py auto-update --state-root paper_portfolios | tee "$RUNNER_TEMP/auto-update.out"
+          rc=${PIPESTATUS[0]}
+          set -e
+          finished_sod=$(( $(date -u +%s) % 86400 ))
+          echo "finished_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          echo "finished_sod=${finished_sod}" >> "$GITHUB_OUTPUT"
+          if grep -q '"committed": true' "$RUNNER_TEMP/auto-update.out"; then
+            echo "committed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "committed=false" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$rc"
 
       - name: Show gate progress
         if: always()
@@ -224,11 +251,18 @@ jobs:
           compression-level: 0  # already gzip-compressed and encrypted
           if-no-files-found: error
 
-      - name: Fail because this run started after the late-run cutoff
-        if: always() && steps.clock.outputs.late == 'true'
+      - name: Fail only if a candle was committed after the late-run cutoff
+        if: always() && steps.update.outputs.committed == 'true'
+        env:
+          FINISHED_SOD: ${{ steps.update.outputs.finished_sod }}
+          FINISHED_UTC: ${{ steps.update.outputs.finished_utc }}
         run: |
-          echo "::error title=Late daily run::Run started at ${{ steps.clock.outputs.start_utc }}, at or after the ${LATE_RUN_CUTOFF_UTC} UTC cutoff. Check the progress output above: a candle committed after 24:00 UTC is catch_up, not contemporaneous."
-          exit 1
+          cutoff_sod=$(( 10#${LATE_RUN_CUTOFF_UTC%%:*} * 3600 + 10#${LATE_RUN_CUTOFF_UTC##*:} * 60 ))
+          if [ "$FINISHED_SOD" -ge "$cutoff_sod" ]; then
+            echo "::error title=Late candle commit::A new candle was committed by this run at about ${FINISHED_UTC}, at or after the ${LATE_RUN_CUTOFF_UTC} UTC cutoff. If it is committed after 24:00 UTC it is catch_up, not contemporaneous. Check the progress output above and why earlier runs did not commit it."
+            exit 1
+          fi
+          echo "Candle committed at ${FINISHED_UTC}, before the ${LATE_RUN_CUTOFF_UTC} UTC cutoff."
 
   keepalive:
     # GitHub disables scheduled workflows in public repos after 60 days with

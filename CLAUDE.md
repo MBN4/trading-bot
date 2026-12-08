@@ -35,12 +35,19 @@ after it closes; anything later is `catch_up` and does not count.
 | `.github/workflows/bootstrap-forward-portfolio.yml` | One-time bootstrap; already used, refuses to overwrite existing state |
 | `paper_portfolios/`, `data/real/*.csv` | Git-ignored runtime state and licensed market data; in CI they live in the Actions cache |
 
-## How the daily workflow is set up (as of 2026-11-18)
+## How the daily workflow is set up (as of 2026-12-08)
 
-- **Schedule:** `17 6 * * *` plus a backup at `43 10 * * *` (UTC). The
-  backup run is a no-op (`"fetched": false`) if the candle is already
-  committed. Before this change, scheduled 06:00 runs were starting 7–10 hours
-  late (13:11–15:40 UTC). Check whether the new times start sooner.
+- **Schedule:** five UTC slots a day: `17 6`, `43 10`, `29 13`, `51 16` and
+  `37 19`. All but the first are backups. A run when the candle is already
+  committed (or not yet published) is a no-op (`"fetched": false`) that never
+  touches state: `auto_update` only ever looks for `last_processed_date + 1`.
+  GitHub has been starting scheduled runs 8–13 hours late (mostly 15:00–19:00
+  UTC) and once dropped a whole day (2026-12-01, so that candle became
+  catch_up), which is why there are more slots. Check whether the new slots
+  reduce missed days.
+- **Concurrency:** a workflow-level group with `cancel-in-progress: false`
+  means two runs never update state at once. GitHub keeps one pending run per
+  group, so an extra queued backup run may show as cancelled; that is harmless.
 - **State:** persisted in the Actions cache (`btcusdt-daily-paper-state-<run_id>`).
 - **Encrypted backup:** every successful run uploads the
   `btcusdt-paper-state-backup` artifact (AES-256 via gpg, 90-day retention),
@@ -57,32 +64,33 @@ after it closes; anything later is `catch_up` and does not count.
   so GitHub's 60-day inactivity rule doesn't disable the schedule.
 - **Alerts:** the `notify` job opens or comments on an issue labelled
   `daily-run-failure` when `update` fails, and closes it on the next success.
-- **Late-run guard:** a run that starts at or after 22:00 UTC still attempts
-  the update, then is marked failed.
+- **Late-run guard:** a run that starts at or after 22:00 UTC logs a warning
+  only. A run that actually commits a new candle at or after 22:00 UTC is
+  marked failed (and so raises the failure issue). A no-op run is never failed
+  for being late.
 
-## Open decisions and caveats (owner's call, not Claude's)
+## Decisions and open caveats
 
-1. **Two separate portfolios exist.** They are different event chains and
-   cannot be merged:
-   - **GitHub Actions portfolio (live):** built by the one-time bootstrap (all
-     `catch_up`), then updated daily. As of the 2026-11-17 candle: **15
-     verified contemporaneous observations**.
-   - **Owner's laptop portfolio (stopped):** manual updates through
-     2026-10-11; 7 contemporaneous, 32 catch_up, 2 unknown. Backed up on the
-     owner's laptop. Its record commits (Oct 6 and Oct 7–11 metadata, README,
-     RESEARCH_PLAN and registry edits) are on the branch
-     `laptop-records-through-2026-10-11` and are **not** on `main`.
-   - The owner has not yet decided which portfolio is the official record.
-     Don't merge that branch, and don't run `daily_paper.py update` on the
-     laptop portfolio, without asking: every new laptop candle would be catch_up.
-2. **Records on `main` are stale.** `research_registry.json`
-   (`available_fresh_data.through` = 2026-10-05), the README's forward record
-   and `RESEARCH_PLAN.md` describe the laptop portfolio up to 2026-10-05, not
-   the GitHub portfolio. Updating them is a research-record decision for the
-   owner.
-3. **Never exercised yet:** restoring from a backup artifact, a real
-   `daily-run-failure` issue, the late-run guard firing, and the keep-alive's
-   long-term effect.
+1. **Official record (decided by the owner, 2026-12-08).** The **GitHub
+   Actions portfolio is the official forward-test record.** The owner's laptop
+   portfolio (stopped; manual updates through 2026-10-11) is an earlier,
+   separate trial that does **not** count toward the 90 observations. The two
+   are different event chains and cannot be merged. Its record commits are on
+   `main` (PR #4) as laptop-trial history; the branch
+   `laptop-records-through-2026-10-11` must not be re-merged, and never run
+   `daily_paper.py update` on the laptop portfolio (every new laptop candle
+   would be catch_up) or edit any portfolio state or event file.
+   For the official record's current numbers, don't trust any figure in this
+   repo's docs: run `python3 daily_paper.py progress --state-root paper_portfolios`
+   against the Actions state, or use the gh commands below.
+2. **`research_registry.json` is stale** (`available_fresh_data.through` still
+   reflects the laptop trial, 2026-10-11). Its viewed-data dates are part of
+   the anti-overfitting rules and `research.py` has no command that updates
+   them, so do not hand-edit it. Whether and how to update it is the owner's
+   decision (see the note in the PR that made this change).
+3. **Never exercised yet:** restoring from a backup artifact, the new
+   late-commit guard failing a real run, and the keep-alive's long-term
+   effect. (A real `daily-run-failure` issue has been opened and auto-closed.)
 
 ## Checking current status (don't trust the snapshot numbers above)
 

@@ -2,6 +2,8 @@
 
 This is an **offline, paper-only research tool**. It provides historical walk-forward backtests and persistent forward paper portfolios from local CSV files. It has no broker, exchange, wallet, API-key, network, automatic market-data download, or order-submission code.
 
+> **Which record is official (decided 2026-12-08).** The **GitHub Actions portfolio** (updated by `.github/workflows/daily-btcusdt-paper-update.yml`) is the **official forward-test record**; only its verified contemporaneous observations count toward the 90-observation gate. The earlier portfolio run by hand on the owner's laptop (processed through 2026-10-11) is a **separate, earlier trial**. It does not count toward the 90 observations, and its event chain cannot be merged with the official one. The laptop-era tables below are kept as history and are labelled as such. For the official record's current numbers, run `python3 daily_paper.py progress --state-root paper_portfolios` against the Actions state or read the `Show gate progress` step of the latest successful workflow run (`gh run list --workflow daily-btcusdt-paper-update.yml`). Numbers are deliberately not copied into this file because they change daily.
+
 ## Forward paper portfolios
 
 Forward mode watches a daily OHLCV CSV that you update by appending completed candles. It never sends an order anywhere. Stock and crypto state is separated under:
@@ -317,8 +319,8 @@ The comparison report is `results/crypto_BTCUSDT_strategy_comparison.json`. All 
 - Active paper baseline: `sma-crossover-paper-v1`, fixed at `5/20`.
 - Evaluated failures: SMA `15/40`, price/SMA `150`, and Donchian `55/20` comparison champions.
 - Proposals: none.
-- Forward market data processed: 36 completed real rows from `2026-09-01` through `2026-10-06`. The timestamp audit gives 6 verified contemporaneous observations, 28 catch-up candles, and 2 unknown-timing candles; only the first category counts toward the 90-observation gate.
-- Fresh registered but unviewed data: none after `2026-10-06`.
+- Forward market data processed: the registry's forward-data fields were last written for the earlier laptop trial (36 completed real rows from `2026-09-01` through `2026-10-06`; 6 verified contemporaneous observations, 28 catch-up, 2 unknown timing). They are **stale** relative to the official GitHub Actions record, whose current status comes from `daily_paper.py progress`; see the note at the top of this README.
+- Fresh registered but unviewed data: the registry says none after `2026-10-06`, which also predates the official record.
 - Overall status: `paper_research_only_no_strategy_passed`.
 
 Show the read-only research status:
@@ -440,14 +442,15 @@ python3 daily_paper.py auto-update --state-root paper_portfolios
 
 If Binance has not published the next archive yet, this is a normal, non-error no-op (`"fetched": false`, exit code `0`) — run it again later or on the next scheduled run. The manual `update` subcommand also accepts `--yes` to skip the prompt if you already have the archive and checksum files and just want to script the confirmation step yourself.
 
-A ready-to-use GitHub Actions workflow is included at `.github/workflows/daily-btcusdt-paper-update.yml`: it runs twice a day (06:17 and 10:43 UTC; the second run is a backup that changes nothing if the first already committed the candle), calls `daily_paper.py auto-update --yes`, and persists `paper_portfolios/` and `data/real/` between runs with `actions/cache` (not by committing them — both remain git-ignored runtime state and licensed market data, same as in manual operation). Before it can do anything, complete the existing one-time local `init` from "Advanced manual reference" below and seed that cache once; the workflow file's header comment explains how. Review every run's `progress` output periodically — automating the daily step does not automate reading the result or deciding what to do with it.
+A ready-to-use GitHub Actions workflow is included at `.github/workflows/daily-btcusdt-paper-update.yml`: it runs five times a day (06:17, 10:43, 13:29, 16:51 and 19:37 UTC; GitHub often starts scheduled runs many hours late or drops them, so the extra runs are backups that change nothing if the candle is already committed), calls `daily_paper.py auto-update --yes`, and persists `paper_portfolios/` and `data/real/` between runs with `actions/cache` (not by committing them — both remain git-ignored runtime state and licensed market data, same as in manual operation). Before it can do anything, complete the existing one-time local `init` from "Advanced manual reference" below and seed that cache once; the workflow file's header comment explains how. Review every run's `progress` output periodically — automating the daily step does not automate reading the result or deciding what to do with it.
 
 The workflow also has four operational safeguards. None of them change the strategy, parameters, costs, registry, or observation classification:
 
 - **Encrypted state backup.** After every successful run, `paper_portfolios/` and `data/real/` are packed into `btcusdt-paper-state.tar.gz`, encrypted with AES-256 (`gpg --symmetric`) using the repository secret `PAPER_STATE_BACKUP_PASSPHRASE`, and uploaded as the `btcusdt-paper-state-backup` artifact with 90-day retention. This repository is public and any signed-in GitHub user can download a public repository's artifacts, so the backup is only uploaded encrypted (the CSVs are licensed market data). **One-time setup:** add the secret under *Settings → Secrets and variables → Actions*, and keep a copy of the passphrase somewhere you control. Without the secret, runs still succeed but log a `State backup skipped` warning.
 - **Keep-alive.** GitHub disables scheduled workflows in public repositories after 60 days without repository activity. The `keepalive` job calls the "enable workflow" API on this (already enabled) workflow on every run. That resets the inactivity timer without commits, branches, or other history.
 - **Failure alert.** If the update fails or is cancelled, the `notify` job opens one issue titled "Daily BTCUSDT paper update failed" with the `daily-run-failure` label, or comments on it if it is already open. The next successful run comments and closes it. Watch the repository (or at least its issues) to get these notifications.
-- **Late-run guard.** The first step logs the run's UTC start time. If the run starts at or after 22:00 UTC, it is marked failed with a `Late daily run` error, which also triggers the failure issue. The update itself is still attempted before the run fails. Skipping it could not earn any credit, and it might still commit before 24:00 UTC.
+- **Late-run guard.** The first step logs the run's UTC start time. A run that starts at or after 22:00 UTC and commits nothing (the normal no-op case) only logs a warning. A run that actually **commits a new candle** at or after 22:00 UTC is marked failed with a `Late daily run` error, which also triggers the failure issue, because that commit is at risk of missing the first-UTC-day window. The update itself is always attempted first.
+- **Serialized runs.** A workflow-level `concurrency` group (`cancel-in-progress: false`) means two runs never update the state at the same time. GitHub keeps at most one pending run per group, so an extra queued backup run may show as cancelled; that is harmless.
 
 #### Restoring state from the encrypted Actions artifact
 
@@ -575,9 +578,11 @@ Rerunning the same committed command is idempotent and creates no duplicate fill
 - **Correction after processing:** do not edit portfolio state, events, or processed data. The immutable-prefix check rejects the correction by design. Preserve the old portfolio, document the correction, and initialize a new clearly named state root from corrected data. Never combine both lineages as one uninterrupted record.
 - **Readiness or preview failure:** stop and do not commit. Fix inputs by creating another versioned pair. If interruption leaves a `.transaction.json`, preserve it and run `python3 paper.py --state-root paper_portfolios recover --market crypto --symbol BTCUSDT`; inspect status before retrying. Never delete or hand-edit state, event, lock, or transaction files.
 
-The gate counts only verified contemporaneous observations, not merely completed or processed candles. After the October 11 update, there are 7 qualifying observations and 83 remaining. The earliest possible 90th qualifying candle is `2027-01-02`, with review on `2027-01-03` UTC. Any missed window moves this date later. This is a conditional calendar calculation, not a claim those archives exist. Reaching 90 still does not establish profitability.
+The gate counts only verified contemporaneous observations, not merely completed or processed candles. (Figures in this paragraph describe the earlier laptop trial after its October 11 update: 7 qualifying observations, 83 remaining, earliest possible 90th qualifying candle `2027-01-02`. They do not describe the official GitHub Actions record; use `daily_paper.py progress` for that.)  Any missed window moves this date later. This is a conditional calendar calculation, not a claim those archives exist. Reaching 90 still does not establish profitability.
 
-### Forward paper record through 2026-10-11
+### Laptop trial record through 2026-10-11 (earlier separate trial, not the official record)
+
+This and the following historical sections document the earlier portfolio run by hand on the owner's laptop. They are kept for audit. That portfolio is stopped, does not count toward the 90 observations, and is not the official forward-test record (see the note at the top of this README).
 
 On October 12 UTC, the actual portfolio state was verified through October 6 before processing October 7-11 individually in strict calendar order. Each official Binance Public Data daily ZIP and companion CHECKSUM was downloaded over HTTPS, its SHA-256 and BTCUSDT member name verified, and its single complete UTC candle validated. Each guided update passed readiness and preview; proposed events were inspected before one COMMIT per date. No timestamps were backdated.
 
@@ -607,7 +612,7 @@ All 50 events verify, with exactly one candle per day from September 1 through O
 
 SMA 5/20, initial capital 5000 USDT, fee 0.002, slippage 0.001, allocation 0.20, daily-loss gate 0.03, quantity step/minimum 0.00000001 BTC, and minimum notional 10 USDT remain fixed. No workflow or code changes were needed. October 12 was incomplete and was not processed. Status remains `insufficient_short_forward_period`; all activity is paper-only.
 
-### Historical record through October 6
+### Historical record through October 6 (laptop trial)
 
 On October 7 UTC, October 5 was confirmed as the last processed date before processing exactly the October 6 candle. The official Binance Public Data ZIP matched its companion CHECKSUM and exact completed UTC timestamps. The guided update staged a new CSV and metadata, passed readiness and preview, and committed one candle at `2026-10-07T06:05:21.581937Z` (event recorded at `2026-10-07T06:05:21.582414+00:00`). This qualifies as contemporaneous because the actual commit occurred during October 7 UTC.
 
@@ -620,7 +625,7 @@ On October 7 UTC, October 5 was confirmed as the last processed date before proc
 
 SMA 5/20 and all paper settings remain unchanged. The guided workflow is unchanged. October 7 is incomplete and was not processed. Status remains `insufficient_short_forward_period`; all activity is paper-only.
 
-### Historical forward paper record through 2026-10-05
+### Historical forward paper record through 2026-10-05 (laptop trial)
 
 On October 6 UTC, the missing October 2, 3, 4, and 5 candles were processed individually in strict order. Each official Binance Public Data ZIP matched its companion CHECKSUM and exact completed UTC timestamps. Each guided update staged a versioned CSV and metadata, passed readiness and preview, then committed exactly once. Actual commit timestamps determine the classifications below.
 
@@ -637,7 +642,7 @@ No new simulated fills occurred; the existing three fills remain unchanged. Endi
 
 The fixed SMA 5/20 strategy, fees, slippage, allocation, quantity limits, and all other paper settings are unchanged. At the October 6 run, October 6 was incomplete and was not processed. Status remains `insufficient_short_forward_period`; this is paper-only bookkeeping and no profitability claim. The guided workflow is unchanged: stop at any unavailable or invalid ZIP/CHECKSUM pair and never skip ahead.
 
-### Historical forward paper record through 2026-10-01
+### Historical forward paper record through 2026-10-01 (laptop trial)
 
 On October 2, the October 1 official ZIP and companion CHECKSUM verified. Guided readiness and preview passed before exactly one candle was committed at `2026-10-02T05:51:35.624149Z` (event recorded at `2026-10-02T05:51:35.626399+00:00`), qualifying as contemporaneous. Archive SHA-256: `544d2565f54cb6347dde9c65301ecd6a5bc9128a95deacad1b86d0d36ca6c1cc`. The 639-row version `data/real/binance_btcusdt_daily_2025-01-01_2026-10-01.csv` and companion metadata preserve the prior prefix; CSV SHA-256: `9d60a0ee3c31811fe6ce9a1fc2e4d596a5ff2f2a849a5f23c11870974dc76c0d`. No fill occurred (3 total). Cash is `3974.84865521` USDT, holdings `0.01220450` BTC, and equity `5010.76722543` USDT at close `84880.05`. All 38 events verify; the identical rerun produced no events or file changes. Counts are 31 completed, 4 contemporaneous, 25 catch-up, and 2 unknown, leaving 86 qualifying observations. The earliest review remains December 27 UTC after the December 26 candle, conditional on every remaining window being met. SMA 5/20 and all paper settings remain fixed; October 2 was not processed.
 

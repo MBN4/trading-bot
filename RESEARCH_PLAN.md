@@ -93,9 +93,11 @@ The active `sma-crossover-paper-v1` baseline remains fixed at `5/20`. Daily oper
 
 Missing days are appended and confirmed one at a time in calendar order; an unavailable or invalid day stops catch-up. A contemporaneous observation is a checksum-verified candle committed during the first UTC calendar day after its UTC close, allowing the provider's next-day publication delay. Later reconstructed decisions and fills remain in simulated accounting but are event-labeled `catch_up` and excluded from the research gate. Unknown legacy timing receives no credit. A provider correction creates a new data lineage; processed history and append-only portfolio events are never rewritten. Readiness failures stop the workflow, interrupted portfolio transactions use explicit `paper.py recover`, and known-consistent local backups cover unrecoverable corruption. Synthetic rehearsals are labeled `synthetic_demo_not_real_evidence` and remain ineligible evidence.
 
-The earliest gate date is dynamic. 41 completed market candles: 7 verified contemporaneous observations, 32 catch-up, and 2 unknown-timing candles. There are 83 qualifying observations remaining. The earliest possible 90th qualifying candle is `2027-01-02`, with review on `2027-01-03` UTC, conditional on every remaining next-day window being met. Eligibility also requires the minimum trade count and all registry rules; it does not establish profit or live-trading readiness.
+The earliest gate date is dynamic. (Clarification, 2026-12-08: the following figures describe the earlier laptop trial only, not the official record: 41 completed market candles: 7 verified contemporaneous observations, 32 catch-up, and 2 unknown-timing candles; 83 remaining; earliest possible 90th qualifying candle `2027-01-02`, review `2027-01-03` UTC. The official record's current figures come from `daily_paper.py progress` on the GitHub Actions state.) The gate date is conditional on every remaining next-day window being met. Eligibility also requires the minimum trade count and all registry rules; it does not establish profit or live-trading readiness.
 
 ## Forward observation record
+
+**Which record is official (decided 2026-12-08).** The GitHub Actions portfolio, updated daily by `.github/workflows/daily-btcusdt-paper-update.yml`, is the **official forward-test record**; only its verified contemporaneous observations count toward the 90-observation gate. The tables below document the **earlier, separate laptop trial** (processed by hand through 2026-10-11). That trial does not count toward the 90 observations, and its event chain cannot be merged with the official one. This is a clarification of which record is used; it changes no rule, criterion, holdout date, or anti-overfitting provision. Current official numbers are not copied here because they change daily; run `daily_paper.py progress` or read the latest workflow run's `Show gate progress` step.
 
 On October 12 UTC, the actual portfolio state was verified through October 6 before processing October 7-11 individually in strict calendar order. Each official Binance Public Data daily ZIP and companion CHECKSUM was downloaded over HTTPS, its SHA-256 and BTCUSDT member name verified, and its single complete UTC candle validated. Each guided update passed readiness and preview; proposed events were inspected before one COMMIT per date. No timestamps were backdated.
 
@@ -125,7 +127,7 @@ All 50 events verify, with exactly one candle per day from September 1 through O
 
 SMA 5/20, initial capital 5000 USDT, fee 0.002, slippage 0.001, allocation 0.20, daily-loss gate 0.03, quantity step/minimum 0.00000001 BTC, and minimum notional 10 USDT remain fixed. No workflow or code changes were needed. October 12 was incomplete and was not processed. Status remains `insufficient_short_forward_period`; all activity is paper-only.
 
-### Historical record through October 6
+### Historical record through October 6 (laptop trial)
 
 On October 7 UTC, October 5 was confirmed as the last processed date before processing exactly the October 6 candle. The official Binance Public Data ZIP matched its companion CHECKSUM and exact completed UTC timestamps. The guided update staged a new CSV and metadata, passed readiness and preview, and committed one candle at `2026-10-07T06:05:21.581937Z` (event recorded at `2026-10-07T06:05:21.582414+00:00`). This qualifies as contemporaneous because the actual commit occurred during October 7 UTC.
 
@@ -138,7 +140,7 @@ On October 7 UTC, October 5 was confirmed as the last processed date before proc
 
 SMA 5/20 and all paper settings remain unchanged. The guided workflow is unchanged. October 7 is incomplete and was not processed. Status remains `insufficient_short_forward_period`; all activity is paper-only.
 
-### Historical record through October 5
+### Historical record through October 5 (laptop trial)
 
 On October 6 UTC, the missing October 2, 3, 4, and 5 candles were processed individually in strict order. Each official Binance Public Data ZIP matched its companion CHECKSUM and exact completed UTC timestamps. Each guided update staged a versioned CSV and metadata, passed readiness and preview, then committed exactly once. Actual commit timestamps determine the classifications below.
 

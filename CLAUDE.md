@@ -1,5 +1,11 @@
 # Notes for contributors and coding agents
 
+**Project snapshot updated 2026-12-10.** PR #12 merged the pyPSX PSX
+paper-only runtime. The current environment has no paper credentials, chosen
+account/symbol, initialized local agent state, or paper trading history. A
+blank owner-only local credentials file is prepared outside the repository.
+See the README setup steps and roadmap for the remaining configuration gates.
+
 Read this first, then `README.md` and `RESEARCH_PLAN.md`. This repository is
 **public**: never put secrets, passphrases, tokens or personal data in this
 file or anywhere else in the repo.

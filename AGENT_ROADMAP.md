@@ -1,5 +1,11 @@
 # Automated trading agent roadmap
 
+**Status updated 2026-12-10.** The first pyPSX paper runtime has been merged
+to `main` as PR #12. No paper account/key is configured, no symbol has been
+selected, no local agent state has been initialized, and no paper order has
+been observed. The current setup environment has an empty private credential
+file only; no secret is stored in this repository.
+
 This document tracks the transition from the existing research and paper
 portfolio tools toward an automated trading agent. It does not promise or
 imply profitable trading. No strategy can be made “100% trained” against
@@ -45,7 +51,8 @@ durable audit record; rerunning the same input cannot duplicate an action.
 
 ### Stage 2 — Paper runtime
 
-**Status: first implementation added; end-to-end operation still needs user setup.**
+**Status: implementation merged; configuration and end-to-end paper observation
+are pending.**
 `psx_paper_agent.py` and `deploy/trading-bot-psx-paper.service` implement a
 single-symbol unattended paper loop for the pyPSX paper API. It uses a local
 PKR 100 ledger, fixed SMA 5/20 signals, fresh-quote checks, LIMIT paper orders,
@@ -59,7 +66,8 @@ permitted PSX data. Provider behavior, fee fields, fills, and recovery still
 need end-to-end paper observation. The bot cannot ensure profit and a PKR 100
 budget may be too small for even one share after transaction costs.
 
-Build an unattended PSX paper runtime. Once configured, it should check the
+Remaining work is to configure and observe the PSX paper runtime. Once
+configured, it should check the
 provider's market status, refresh quotes/bars, evaluate the selected strategy,
 apply the account and risk limits, submit paper orders, reconcile pending
 orders/fills/positions, persist checkpoints, restart safely, and alert when it
@@ -76,14 +84,14 @@ stop new orders and alert instead of risking a duplicate trade. Automation
 must fail closed when data, account state, or order state cannot be verified.
 
 pyPSX is the first paper adapter. Its docs specify that a paper key (`PK_`)
-uses the paper API and its virtual paper account has
-PKR 1,000,000. If used, the agent must enforce the user's separate PKR 100
-capital ceiling internally and abstain whenever order value plus costs does
-not fit. The provider's paper balance must never be mistaken for the user's
-money. Credentials belong in environment/service secrets, never in the repo.
-The paper runtime also needs a symbol list and a completed historical warm-up
-window; it must not silently choose securities or trade before those settings
-are supplied.
+uses the paper API and its virtual paper account has PKR 1,000,000. The agent
+enforces the user's separate PKR 100 capital ceiling internally and abstains
+whenever estimated order value plus costs does not fit. The provider's paper
+balance must never be mistaken for the user's money. Credentials belong in
+environment/service secrets, never in the repo. Before initialization, the
+owner must create the paper account/key, choose one symbol, and let the agent
+load its completed historical warm-up window; the runtime does not choose
+securities automatically.
 
 Compare results with cash and cost-matched buy-and-hold on unseen PSX data.
 
@@ -142,9 +150,9 @@ guarantee profits or prevent losses, outages, slippage, or exchange failures.
   This rate is not universal: use the selected broker's actual schedule.
 - Hosting and alert destination for an always-on process.
 
-Until these are decided, the code can build and exercise a paper-only PSX
-runtime against a selected provider. Live execution must remain disabled.
-Do not request or store API credentials prematurely.
+The immediate next step is owner setup of the pyPSX paper account/key and
+selection of one symbol. The code can then initialize and exercise the
+paper-only PSX runtime. Live execution must remain disabled.
 
 ## Training data availability
 

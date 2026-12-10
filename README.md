@@ -1,5 +1,12 @@
 # Trading agent: research and paper trading
 
+**Project status updated 2026-12-10:** PSX paper runtime implementation is
+merged to `main` (PR #12). It is not configured or running yet: the current
+environment has no pyPSX paper credentials, selected account, or initialized
+agent state. A blank credentials file with owner-only permissions is prepared
+at `~/.config/trading-bot/psx-paper.env`. Setup continues after the owner
+creates a pyPSX paper account/key and chooses a symbol.
+
 This repository currently provides historical walk-forward research and persistent forward paper portfolios. It does **not** place live orders. The requested target is an unattended PSX paper agent that fetches data, evaluates signals, applies risk limits, simulates/submits paper orders, reconciles results, and recovers or alerts without daily manual commands. Its implementation stages are tracked in [AGENT_ROADMAP.md](AGENT_ROADMAP.md). No trading system can guarantee profits or be fully trained for future market conditions.
 
 The current active strategy is a fixed SMA 5/20 rule, not a machine-learning model. The initial venue-neutral decision core is in `trading_agent.py`; it produces strategy and risk decisions consumed by the paper engine, and has no broker or live-order capability. The checked-in BTCUSDT holdout lost 0.82% versus +27.68% for buy-and-hold, but those crypto results say nothing about PSX equities. The user's target is now PSX listed shares traded in PKR; the existing BTCUSDT workflow remains a separate historical paper record.
@@ -15,13 +22,18 @@ The account must be dedicated to this agent. Do not manually place orders or hol
 ### Configure and start
 
 1. Create a pyPSX paper account and paper API key. Keep the secret on your machine; never paste it into chat or commit it to Git. pyPSX documents paper keys and authentication in its [authentication guide](https://docs.pypsx.com/authentication/).
-2. Create a local environment file with owner-only permissions:
+2. The current setup already has an empty environment file with owner-only permissions. On that machine, edit it with:
+
+   ```bash
+   nano ~/.config/trading-bot/psx-paper.env
+   ```
+
+   If setting up on another machine, create the private file first:
 
    ```bash
    mkdir -p ~/.config/trading-bot
    chmod 700 ~/.config/trading-bot
    install -m 600 /dev/null ~/.config/trading-bot/psx-paper.env
-   nano ~/.config/trading-bot/psx-paper.env
    ```
 
    Put these two lines in that file, using your paper credentials:

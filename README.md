@@ -1,8 +1,10 @@
-# Trading agent: offline stock and crypto research
+# Trading agent: research and paper trading
 
-This is an **offline, paper-only research tool**. It provides historical walk-forward backtests and persistent forward paper portfolios from local CSV files. It has no broker, exchange, wallet, API-key, network, automatic market-data download, or order-submission code.
+This repository currently provides historical walk-forward research and persistent forward paper portfolios. It does **not** place live orders. Work toward a more complete automated agent is tracked in [AGENT_ROADMAP.md](AGENT_ROADMAP.md); until a venue and sandbox are selected, runtime development remains venue-neutral and paper-only. No trading system can guarantee profits or be fully trained for future market conditions.
 
-> **Which record is official (decided 2026-12-08).** The **GitHub Actions portfolio** (updated by `.github/workflows/daily-btcusdt-paper-update.yml`) is the **official forward-test record**; only its verified contemporaneous observations count toward the 90-observation gate. The earlier portfolio run by hand on the owner's laptop (processed through 2026-10-11) is a **separate, earlier trial**. It does not count toward the 90 observations, and its event chain cannot be merged with the official one. The laptop-era tables below are kept as history and are labelled as such. For the official record's current numbers, run `python3 daily_paper.py progress --state-root paper_portfolios` against the Actions state or read the `Show gate progress` step of the latest successful workflow run (`gh run list --workflow daily-btcusdt-paper-update.yml`). Numbers are deliberately not copied into this file because they change daily.
+The current active strategy is a fixed SMA 5/20 rule, not a machine-learning model. The initial venue-neutral decision core is in `trading_agent.py`; it produces strategy and risk decisions consumed by the paper engine, and has no broker or live-order capability. Its checked-in BTCUSDT historical holdout returned -0.82%, versus +27.68% for buy-and-hold in that period; the strategy comparisons also failed their preregistered criteria. Treat this as a research project, not an income source.
+
+> **Official forward record:** the GitHub Actions portfolio is the official record. The earlier laptop portfolio is separate and does not count toward the 90-observation gate. Current official counts require access to the Actions state; run `python3 daily_paper.py progress --state-root paper_portfolios` or read the `Show gate progress` step of the latest successful workflow run. Counts change over time.
 
 ## Forward paper portfolios
 

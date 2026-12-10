@@ -1,6 +1,6 @@
 # Trading agent: research and paper trading
 
-This repository currently provides historical walk-forward research and persistent forward paper portfolios. It does **not** place live orders. Work toward a more complete automated agent is tracked in [AGENT_ROADMAP.md](AGENT_ROADMAP.md); until a venue and sandbox are selected, runtime development remains venue-neutral and paper-only. No trading system can guarantee profits or be fully trained for future market conditions.
+This repository currently provides historical walk-forward research and persistent forward paper portfolios. It does **not** place live orders. The requested target is an unattended PSX paper agent that fetches data, evaluates signals, applies risk limits, simulates/submits paper orders, reconciles results, and recovers or alerts without daily manual commands. Its implementation stages are tracked in [AGENT_ROADMAP.md](AGENT_ROADMAP.md). No trading system can guarantee profits or be fully trained for future market conditions.
 
 The current active strategy is a fixed SMA 5/20 rule, not a machine-learning model. The initial venue-neutral decision core is in `trading_agent.py`; it produces strategy and risk decisions consumed by the paper engine, and has no broker or live-order capability. The checked-in BTCUSDT holdout lost 0.82% versus +27.68% for buy-and-hold, but those crypto results say nothing about PSX equities. The user's target is now PSX listed shares traded in PKR; the existing BTCUSDT workflow remains a separate historical paper record.
 

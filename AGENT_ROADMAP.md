@@ -45,20 +45,45 @@ durable audit record; rerunning the same input cannot duplicate an action.
 
 ### Stage 2 — Paper runtime
 
-Run the agent repeatedly against verified data while sending simulated
-orders only. Add operational reporting for feed freshness, rejected signals,
-simulated orders, current exposure, and daily loss limits. Compare results
-with cash and cost-matched buy-and-hold on unseen data.
+Build an unattended PSX paper runtime. Once configured, it should check the
+provider's market status, refresh quotes/bars, evaluate the selected strategy,
+apply the account and risk limits, submit paper orders, reconcile pending
+orders/fills/positions, persist checkpoints, restart safely, and alert when it
+cannot continue. It should handle PSX sessions in Pakistan Standard Time,
+weekends, holidays, partial fills, stale/missing data, rate limits, network
+outages, and process restarts. There should be no daily `COMMIT` prompt or
+manual candle download in this mode.
 
-**Done when:** the runtime remains stable through restarts, duplicate data,
-missing data, stale data, malformed input, and simulated execution failures,
-with no real-order capability enabled.
+The documented order API does not show a client-supplied idempotency key.
+Therefore persist every order intent before submission, reconcile the
+provider's order list after timeouts/restarts, and never blindly retry an
+ambiguous submission. If the provider cannot confirm whether an order exists,
+stop new orders and alert instead of risking a duplicate trade. Automation
+must fail closed when data, account state, or order state cannot be verified.
+
+pyPSX is a possible first provider, pending user selection. Its docs specify
+that a paper key (`PK_`) uses the paper API and its virtual paper account has
+PKR 1,000,000. If used, the agent must enforce the user's separate PKR 100
+capital ceiling internally and abstain whenever order value plus costs does
+not fit. The provider's paper balance must never be mistaken for the user's
+money. Credentials belong in environment/service secrets, never in the repo.
+The paper runtime also needs a symbol list and a completed historical warm-up
+window; it must not silently choose securities or trade before those settings
+are supplied.
+
+Compare results with cash and cost-matched buy-and-hold on unseen PSX data.
+
+**Done when:** the process starts at boot, runs unattended through trading
+sessions, and remains stable through restarts, duplicate data, missing/stale
+data, malformed input, partial fills, rate limits, and simulated execution
+failures. It sends paper orders only, enforces the PKR 100 cap, and has
+verified state recovery plus operator alerts.
 
 ### Stage 3 — Broker/provider selection and sandbox adapter
 
-For PSX, trading access is through an active TREC holder/broker licensed by
-SECP. The user must select their broker/account and authorize a compatible API
-or vendor. [PSX says](https://www.psx.com.pk/psx/resources-and-tools/investors/select-your-stock-broker)
+For PSX, live trading access is through an active TREC holder/broker licensed
+by SECP. The user must select their broker/account and authorize a compatible
+API or vendor. [PSX says](https://www.psx.com.pk/psx/resources-and-tools/investors/select-your-stock-broker)
 investors should compare online trading access and broker charges. PSX
 regular-market orders use [one-share lots](https://www.psx.com.pk/psx/files/?file=234308-1.pdf).
 A possible paper/API provider is [pyPSX](https://docs.pypsx.com/trading-api/):
@@ -104,10 +129,9 @@ guarantee profits or prevent losses, outages, slippage, or exchange failures.
   This rate is not universal: use the selected broker's actual schedule.
 - Hosting and alert destination for an always-on process.
 
-Until these are decided, PSX-specific research can use permitted historical
-data and paper accounting, but live execution must remain disabled. Do not
-add broker-specific dependencies or request/store API credentials
-prematurely.
+Until these are decided, the code can build and exercise a paper-only PSX
+runtime against a selected provider. Live execution must remain disabled.
+Do not request or store API credentials prematurely.
 
 ## Training data availability
 

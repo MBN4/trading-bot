@@ -11,9 +11,15 @@ data and conditions.
 - The repository is a deterministic, long-only moving-average strategy and
   paper portfolio system, not a machine-learning model or live trader.
 - The active paper baseline is `sma-crossover-paper-v1` (SMA 5/20).
-- The checked-in BTCUSDT historical holdout for the baseline returned
+- The checked-in BTCUSDT historical holdout for that crypto baseline returned
   `-0.82%`; buy-and-hold returned `+27.68%` over that period. The compared
-  strategy families did not pass their preregistered criteria.
+  strategy families did not pass their preregistered criteria. These results
+  are not evidence about PSX equities.
+- The user's target market is now Pakistan Stock Exchange (PSX) listed
+  equities, with PKR-denominated capital. The old BTCUSDT workflow remains a
+  separate historical paper record; it is not the PSX agent.
+- Do not assume the BTC-developed 5/20 strategy is suitable for PSX. A PSX
+  strategy needs PSX data, costs, and a separately preregistered evaluation.
 - The current real-data CSVs and portfolio state are ignored runtime files
   and are not present in this checkout. Current official forward-test status
   must therefore be read from the GitHub Actions state.
@@ -48,18 +54,25 @@ with cash and cost-matched buy-and-hold on unseen data.
 missing data, stale data, malformed input, and simulated execution failures,
 with no real-order capability enabled.
 
-### Stage 3 — Venue selection and sandbox adapter
+### Stage 3 — Broker/provider selection and sandbox adapter
 
-The user must select the exchange/broker, account type, instruments, and
-market (spot, margin, or derivatives). Confirm the selected service is
-available to the user and read its current official API documentation.
-Implement read-only account/market access first, followed by the venue's
-sandbox/testnet order interface if it provides one. Never store credentials
-in source, docs, logs, or checked-in configuration.
+For PSX, trading access is through an active TREC holder/broker licensed by
+SECP. The user must select their broker/account and authorize a compatible API
+or vendor. [PSX says](https://www.psx.com.pk/psx/resources-and-tools/investors/select-your-stock-broker)
+investors should compare online trading access and broker charges. PSX
+regular-market orders use [one-share lots](https://www.psx.com.pk/psx/files/?file=234308-1.pdf).
+A possible paper/API provider is [pyPSX](https://docs.pypsx.com/trading-api/):
+its own docs describe PSX history, paper orders, and live orders through a
+partner broker. This is only a candidate, not a selected or independently
+validated integration. Confirm terms, data rights, fees, account eligibility,
+and the actual broker before adding it. Implement read-only market/account
+access first, then paper orders. Never store credentials in source, docs,
+logs, or checked-in configuration.
 
-**Done when:** balances, open orders, fills, fees, quantity steps, and
-minimum notionals reconcile with the local ledger; retries and timeouts cannot
-create duplicate orders; sandbox behavior has been exercised end to end.
+**Done when:** balances, open orders, fills, fees/taxes, share quantities,
+and minimum deposits reconcile with the local ledger; retries and timeouts
+cannot create duplicate orders; sandbox behavior has been exercised end to
+end.
 
 ### Stage 4 — Live capability (not implemented)
 
@@ -77,21 +90,24 @@ guarantee profits or prevent losses, outages, slippage, or exchange failures.
 
 ## Decisions needed for venue work
 
-- Exchange or broker and the user's account region.
-- Instruments and market type; the current working assumption is BTCUSDT spot.
-- Whether the selected venue offers a sandbox/testnet for that market.
+- The user's PSX broker and its supported API or authorized vendor.
+- Symbols/universe, account type, and whether the selected provider has a
+  paper or sandbox mode.
 - Maximum capital, per-order notional, total exposure, and daily loss stop. The
   requested starting amount is PKR 100. At the indicative mid-market rate on
-  2026-12-10 this is about USD 0.36, before conversion/deposit costs. Exchange
-  minimum order values differ by pair and can change; Binance says to check
-  current pair-specific trading parameters. Do not assume PKR 100 can place a
-  BTCUSDT order: compare the venue's current minimum and all fees with the
-  available balance before enabling execution. ([rate reference](https://www.xe.com/currencyconverter/convert/?Amount=100&From=PKR&To=USD), [Binance pair-specific limits](https://www.binance.com/en/support/faq/detail/115000594711))
+  2026-12-10 this is a very small PSX account. PSX regular-market lots are
+  one share, but broker account minimums and costs still apply. As one
+  provider-specific example, [pyPSX documents](https://docs.pypsx.com/fees/)
+  a PKR 5 minimum CDC fee on each
+  paper order; a buy and sell at PKR 100 would therefore incur PKR 10 in those
+  minimum fees alone, before commission, tax, and other live broker charges.
+  This rate is not universal: use the selected broker's actual schedule.
 - Hosting and alert destination for an always-on process.
 
-Until these are decided, development should remain venue-neutral and
-paper-only. Do not add exchange-specific dependencies or request/store API
-credentials prematurely.
+Until these are decided, PSX-specific research can use permitted historical
+data and paper accounting, but live execution must remain disabled. Do not
+add broker-specific dependencies or request/store API credentials
+prematurely.
 
 ## Training data availability
 

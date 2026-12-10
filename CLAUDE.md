@@ -10,9 +10,13 @@ Today this is a paper-only BTCUSDT forward test of the fixed SMA 5/20
 crossover (`sma-crossover-paper-v1`). The user has asked to develop it toward
 an automated trader for PSX equities in PKR. Track that transition in
 `AGENT_ROADMAP.md`. The BTCUSDT portfolio is a separate historic record, not
-the PSX strategy evidence. No PSX broker/API has been selected, so keep live
-execution disabled until the user picks an authorized provider and a sandbox
-stage is complete. Never claim guaranteed profit or “100% trained” performance.
+the PSX strategy evidence. A pyPSX paper-only runtime now exists in
+`psx_paper_agent.py`; its API host is fixed to the provider's paper endpoint
+and it accepts only paper-key credentials. No live broker has been selected,
+so keep live execution disabled until the user picks an authorized provider
+and a sandbox stage is complete. Never claim guaranteed profit or “100%
+trained” performance. The current automated agent remains unverified against
+the user's account and is not evidence of profitability.
 
 ## Hard rules (set by the owner)
 

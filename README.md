@@ -6,6 +6,62 @@ The current active strategy is a fixed SMA 5/20 rule, not a machine-learning mod
 
 The requested starting amount is PKR 100. PSX regular-market share lots are one share, but the stock price, broker account minimum, commission, and transaction charges still determine whether an order is possible ([PSX one-share lot notice](https://www.psx.com.pk/psx/files/?file=234308-1.pdf)). One PSX provider's paper schedule lists a PKR 5 minimum CDC fee per order, so even a PKR 100 buy followed by a sell would incur at least PKR 10 in that fee alone before other costs; live charges depend on the selected broker ([pyPSX fee schedule](https://docs.pypsx.com/fees/)). Real PSX candles and portfolio state are absent from this checkout. See [AGENT_ROADMAP.md](AGENT_ROADMAP.md) for the constraints and next gates.
 
+## PSX automated paper agent (first implementation)
+
+`psx_paper_agent.py` is an unattended, single-symbol paper trader connected only to the pyPSX paper API. It uses the existing fixed SMA 5/20 rule with completed daily candles, checks for fresh quotes during PSX sessions, submits LIMIT paper orders, records order intent before submission, reconciles fills after restarts, and halts if order or position state cannot be verified. It has a hard local PKR 100 portfolio cap and reserves estimated costs before buys. The provider's virtual paper balance is not your capital. This is a systems prototype, not a trained or proven profitable model; the SMA rule may lose money, including in paper trading.
+
+The account must be dedicated to this agent. Do not manually place orders or hold positions in it after initialization. Only one symbol is supported; choose it yourself based on your own research. If the share price and estimated fees do not fit the PKR 100 cap, the agent will skip the buy. Unfilled orders remain pending for reconciliation; inspect `status` and service logs if it stops progressing. This implementation cannot place live orders: the host is fixed to the paper endpoint and it rejects credentials without the `PK_` paper-key prefix.
+
+### Configure and start
+
+1. Create a pyPSX paper account and paper API key. Keep the secret on your machine; never paste it into chat or commit it to Git. pyPSX documents paper keys and authentication in its [authentication guide](https://docs.pypsx.com/authentication/).
+2. Create a local environment file with owner-only permissions:
+
+   ```bash
+   mkdir -p ~/.config/trading-bot
+   chmod 700 ~/.config/trading-bot
+   install -m 600 /dev/null ~/.config/trading-bot/psx-paper.env
+   nano ~/.config/trading-bot/psx-paper.env
+   ```
+
+   Put these two lines in that file, using your paper credentials:
+
+   ```text
+   PYPSX_API_KEY_ID=PK_your_paper_key_id
+   PYPSX_API_SECRET_KEY=your_paper_secret
+   ```
+
+3. List paper accounts and copy the intended account ID. This command reads the local environment file if you run it in a shell that has sourced it:
+
+   ```bash
+   set -a
+   . ~/.config/trading-bot/psx-paper.env
+   set +a
+   python3 psx_paper_agent.py accounts
+   ```
+
+4. Initialize one symbol (replace `SYMBOL` and `ACCOUNT_ID` with your choice):
+
+   ```bash
+   python3 psx_paper_agent.py init --symbol SYMBOL --account-id ACCOUNT_ID --state ~/.local/state/trading-bot/psx-paper-agent.json
+   ```
+
+   Initialization requires at least 20 completed daily candles, an empty position book, and no open orders in that paper account. It starts a separate local PKR 100 ledger; it does not move or deposit money.
+
+5. Run interactively first, then install the user service for unattended operation:
+
+   ```bash
+   python3 psx_paper_agent.py run --state ~/.local/state/trading-bot/psx-paper-agent.json --once
+   mkdir -p ~/.config/systemd/user
+   cp deploy/trading-bot-psx-paper.service ~/.config/systemd/user/
+   systemctl --user daemon-reload
+   systemctl --user enable --now trading-bot-psx-paper.service
+   ```
+
+   The service file assumes this checkout is at `~/Desktop/trading-bot`; edit its `WorkingDirectory` and `ExecStart` paths if yours differs. Enable lingering with `loginctl enable-linger "$USER"` if it should continue after logout. Check status with `python3 psx_paper_agent.py status --state ~/.local/state/trading-bot/psx-paper-agent.json` and logs with `journalctl --user -u trading-bot-psx-paper.service -f`.
+
+No PSX-specific out-of-sample evaluation has been completed. This paper runtime is a software milestone only; it does not establish edge or profitability and does not unlock live trading.
+
 > **Official forward record:** the GitHub Actions portfolio is the official record. The earlier laptop portfolio is separate and does not count toward the 90-observation gate. Current official counts require access to the Actions state; run `python3 daily_paper.py progress --state-root paper_portfolios` or read the `Show gate progress` step of the latest successful workflow run. Counts change over time.
 
 ## Forward paper portfolios

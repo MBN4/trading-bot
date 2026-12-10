@@ -45,6 +45,20 @@ durable audit record; rerunning the same input cannot duplicate an action.
 
 ### Stage 2 — Paper runtime
 
+**Status: first implementation added; end-to-end operation still needs user setup.**
+`psx_paper_agent.py` and `deploy/trading-bot-psx-paper.service` implement a
+single-symbol unattended paper loop for the pyPSX paper API. It uses a local
+PKR 100 ledger, fixed SMA 5/20 signals, fresh-quote checks, LIMIT paper orders,
+durable order intents, restart reconciliation, checksummed state, a process
+lock, and fail-closed behavior. The API host is hard-coded to the paper host
+and only `PK_` credentials are accepted. README documents local setup.
+
+This is not a live-trading agent or evidence of a profitable strategy. It has
+not yet been operated against the user's configured account or evaluated on
+permitted PSX data. Provider behavior, fee fields, fills, and recovery still
+need end-to-end paper observation. The bot cannot ensure profit and a PKR 100
+budget may be too small for even one share after transaction costs.
+
 Build an unattended PSX paper runtime. Once configured, it should check the
 provider's market status, refresh quotes/bars, evaluate the selected strategy,
 apply the account and risk limits, submit paper orders, reconcile pending
@@ -61,8 +75,8 @@ ambiguous submission. If the provider cannot confirm whether an order exists,
 stop new orders and alert instead of risking a duplicate trade. Automation
 must fail closed when data, account state, or order state cannot be verified.
 
-pyPSX is a possible first provider, pending user selection. Its docs specify
-that a paper key (`PK_`) uses the paper API and its virtual paper account has
+pyPSX is the first paper adapter. Its docs specify that a paper key (`PK_`)
+uses the paper API and its virtual paper account has
 PKR 1,000,000. If used, the agent must enforce the user's separate PKR 100
 capital ceiling internally and abstain whenever order value plus costs does
 not fit. The provider's paper balance must never be mistaken for the user's
@@ -86,13 +100,12 @@ by SECP. The user must select their broker/account and authorize a compatible
 API or vendor. [PSX says](https://www.psx.com.pk/psx/resources-and-tools/investors/select-your-stock-broker)
 investors should compare online trading access and broker charges. PSX
 regular-market orders use [one-share lots](https://www.psx.com.pk/psx/files/?file=234308-1.pdf).
-A possible paper/API provider is [pyPSX](https://docs.pypsx.com/trading-api/):
-its own docs describe PSX history, paper orders, and live orders through a
-partner broker. This is only a candidate, not a selected or independently
-validated integration. Confirm terms, data rights, fees, account eligibility,
-and the actual broker before adding it. Implement read-only market/account
-access first, then paper orders. Never store credentials in source, docs,
-logs, or checked-in configuration.
+A possible live/API provider is [pyPSX](https://docs.pypsx.com/trading-api/):
+its docs describe paper orders and live orders through a partner broker. The
+current paper adapter does not validate live brokerage, broker authorization,
+or live fee/reconciliation behavior. Confirm terms, data rights, fees, account
+eligibility, and the actual broker before considering a separate live adapter.
+Never store credentials in source, docs, logs, or checked-in configuration.
 
 **Done when:** balances, open orders, fills, fees/taxes, share quantities,
 and minimum deposits reconcile with the local ledger; retries and timeouts

@@ -80,12 +80,27 @@ guarantee profits or prevent losses, outages, slippage, or exchange failures.
 - Exchange or broker and the user's account region.
 - Instruments and market type; the current working assumption is BTCUSDT spot.
 - Whether the selected venue offers a sandbox/testnet for that market.
-- Maximum capital, per-order notional, total exposure, and daily loss stop.
+- Maximum capital, per-order notional, total exposure, and daily loss stop. The
+  requested starting amount is PKR 100. At the indicative mid-market rate on
+  2026-12-10 this is about USD 0.36, before conversion/deposit costs. Exchange
+  minimum order values differ by pair and can change; Binance says to check
+  current pair-specific trading parameters. Do not assume PKR 100 can place a
+  BTCUSDT order: compare the venue's current minimum and all fees with the
+  available balance before enabling execution. ([rate reference](https://www.xe.com/currencyconverter/convert/?Amount=100&From=PKR&To=USD), [Binance pair-specific limits](https://www.binance.com/en/support/faq/detail/115000594711))
 - Hosting and alert destination for an always-on process.
 
 Until these are decided, development should remain venue-neutral and
 paper-only. Do not add exchange-specific dependencies or request/store API
 credentials prematurely.
+
+## Training data availability
+
+No real historical CSVs or local forward portfolio state are present in this
+checkout; the bundled CSVs are synthetic fixtures. The comparison reports
+are results only and cannot be used as candle-level training data. Do not
+label synthetic samples as real or treat a model fit on them as market
+training. A strategy research pass needs the permitted candle datasets and
+must keep the already-viewed 2025/2026 periods out of fresh confirmation.
 
 ## Research and promotion rules
 

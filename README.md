@@ -4,6 +4,8 @@ This repository currently provides historical walk-forward research and persiste
 
 The current active strategy is a fixed SMA 5/20 rule, not a machine-learning model. The initial venue-neutral decision core is in `trading_agent.py`; it produces strategy and risk decisions consumed by the paper engine, and has no broker or live-order capability. Its checked-in BTCUSDT historical holdout returned -0.82%, versus +27.68% for buy-and-hold in that period; the strategy comparisons also failed their preregistered criteria. Treat this as a research project, not an income source.
 
+The requested live starting amount is PKR 100. That is about USD 0.36 at the indicative 2026-12-10 mid-market rate, before conversion costs, so it may not meet a crypto venue's minimum order or fees. Real candle CSVs and forward portfolio state are also absent from this checkout. See [AGENT_ROADMAP.md](AGENT_ROADMAP.md) for these constraints and the next development gates.
+
 > **Official forward record:** the GitHub Actions portfolio is the official record. The earlier laptop portfolio is separate and does not count toward the 90-observation gate. Current official counts require access to the Actions state; run `python3 daily_paper.py progress --state-root paper_portfolios` or read the `Show gate progress` step of the latest successful workflow run. Counts change over time.
 
 ## Forward paper portfolios

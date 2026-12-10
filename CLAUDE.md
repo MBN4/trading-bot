@@ -8,10 +8,11 @@ file or anywhere else in the repo.
 
 Today this is a paper-only BTCUSDT forward test of the fixed SMA 5/20
 crossover (`sma-crossover-paper-v1`). The user has asked to develop it toward
-an automated trader. Track that transition in `AGENT_ROADMAP.md`. No venue
-has been selected, so keep implementation venue-neutral and paper-only until
-the adapter and sandbox stages are defined. Never claim guaranteed profit or
-“100% trained” performance.
+an automated trader for PSX equities in PKR. Track that transition in
+`AGENT_ROADMAP.md`. The BTCUSDT portfolio is a separate historic record, not
+the PSX strategy evidence. No PSX broker/API has been selected, so keep live
+execution disabled until the user picks an authorized provider and a sandbox
+stage is complete. Never claim guaranteed profit or “100% trained” performance.
 
 ## Hard rules (set by the owner)
 

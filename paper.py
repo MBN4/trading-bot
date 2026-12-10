@@ -12,7 +12,9 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_DOWN
 from pathlib import Path
 
-from agent import read_bars, signal, validate_currencies, validate_dataset_kind
+from agent import read_bars, validate_currencies, validate_dataset_kind
+from trading_agent import (AllocationRiskPolicy, SmaCrossoverStrategy,
+                           TradingAgent)
 
 
 STATE_VERSION = 2
@@ -219,23 +221,32 @@ def validate_settings(initial, fast, slow, fee, slippage, allocation, max_daily_
 
 
 def proposed_signal(state, bars, index, equity, daily_loss_triggered):
-    target = signal([bar.close for bar in bars[:index + 1]], state['fast'], state['slow'])
     day = bars[index].day
-    if state['units'] > 0 and not target:
+    agent = TradingAgent(
+        strategy=SmaCrossoverStrategy(state['fast'], state['slow']),
+        risk_policy=AllocationRiskPolicy(state['allocation'], state['min_notional']),
+    )
+    decision = agent.decide(
+        [bar.close for bar in bars[:index + 1]],
+        currently_long=state['units'] > 0,
+        cash=state['cash'], equity=equity,
+        daily_loss_triggered=daily_loss_triggered,
+    )
+    if decision.action == 'SELL':
         pending = {'side': 'SELL', 'signal_date': str(day)}
-        return pending, event('SIGNAL_ACCEPTED', day, side='SELL', reason='moving_average_exit')
-    if state['units'] == 0 and target:
-        if daily_loss_triggered:
+        return pending, event('SIGNAL_ACCEPTED', day, side='SELL', reason=decision.reason)
+    if decision.action == 'BLOCK_BUY':
+        if decision.reason == 'daily_loss_circuit_breaker':
             return None, event('BUY_BLOCKED', day, side='BUY',
-                               reason='daily_loss_circuit_breaker',
+                               reason=decision.reason,
                                max_daily_loss=state['max_daily_loss'])
-        budget = min(state['cash'], equity * state['allocation'])
-        if budget < state['min_notional']:
+        if decision.reason == 'below_minimum_notional':
             return None, event('BUY_BLOCKED', day, side='BUY', reason='below_minimum_notional',
-                               budget=budget, minimum=state['min_notional'])
-        pending = {'side': 'BUY', 'signal_date': str(day), 'budget': budget}
+                               budget=decision.budget, minimum=state['min_notional'])
+    if decision.action == 'BUY':
+        pending = {'side': 'BUY', 'signal_date': str(day), 'budget': decision.budget}
         return pending, event('SIGNAL_ACCEPTED', day, side='BUY',
-                              reason='moving_average_entry', budget=budget,
+                              reason=decision.reason, budget=decision.budget,
                               allocation_limit=state['allocation'])
     return None, None
 

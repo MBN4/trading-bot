@@ -1,4 +1,4 @@
-# Notes for Claude (and anyone picking this repo up)
+# Notes for contributors and coding agents
 
 Read this first, then `README.md` and `RESEARCH_PLAN.md`. This repository is
 **public**: never put secrets, passphrases, tokens or personal data in this
@@ -6,18 +6,21 @@ file or anywhere else in the repo.
 
 ## What this project is
 
-A paper-only BTCUSDT forward test of the fixed SMA 5/20 crossover
-(`sma-crossover-paper-v1`). A GitHub Actions workflow processes one
-checksum-verified Binance Public Data daily candle per day. The research gate
-needs **90 verified contemporaneous observations**. A candle counts as
-contemporaneous only if it is committed during the first UTC calendar day
-after it closes; anything later is `catch_up` and does not count.
+Today this is a paper-only BTCUSDT forward test of the fixed SMA 5/20
+crossover (`sma-crossover-paper-v1`). The user has asked to develop it toward
+an automated trader. Track that transition in `AGENT_ROADMAP.md`. No venue
+has been selected, so keep implementation venue-neutral and paper-only until
+the adapter and sandbox stages are defined. Never claim guaranteed profit or
+“100% trained” performance.
 
 ## Hard rules (set by the owner)
 
 - Do **not** change strategy logic, parameters, fees, slippage,
-  `research_registry.json`, or the contemporaneous/catch_up counting rules.
-- No live trading, exchange connections, broker/wallet access or API keys.
+  `research_registry.json`, or the contemporaneous/catch_up counting rules
+  unless the user explicitly requests that specific change.
+- Do not execute live orders. Venue-specific order handling requires a venue
+  decision and sandbox validation; any live mode must remain disabled until
+  the user reviews its exact configuration. Never request or commit secrets.
 - Never rewrite portfolio events or data lineage. Never hand-edit state or
   event JSON.
 - Run `python3 -m unittest discover -s tests` before and after any change;
@@ -29,7 +32,9 @@ after it closes; anything later is `catch_up` and does not count.
 
 | Path | Purpose |
 |---|---|
+| `trading_agent.py` | Venue-neutral strategy/risk decision core; no execution adapter |
 | `paper.py`, `daily_paper.py`, `research.py` | Portfolio engine, daily operator (`progress`, `update`, `auto-update`), registry tooling |
+| `AGENT_ROADMAP.md` | Staged transition plan, current constraints, and decisions needed before venue work |
 | `research_registry.json` | Source of truth for strategy versions, consumed holdouts, viewed-data dates |
 | `.github/workflows/daily-btcusdt-paper-update.yml` | The daily run (header comment explains every safeguard) |
 | `.github/workflows/bootstrap-forward-portfolio.yml` | One-time bootstrap; already used, refuses to overwrite existing state |

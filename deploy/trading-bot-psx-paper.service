@@ -10,6 +10,7 @@ EnvironmentFile=%h/.config/trading-bot/psx-paper.env
 ExecStart=/usr/bin/python3 %h/Desktop/trading-bot/psx_paper_agent.py run --state %h/.local/state/trading-bot/psx-paper-agent.json --poll-seconds 30
 Restart=on-failure
 RestartSec=20
+UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

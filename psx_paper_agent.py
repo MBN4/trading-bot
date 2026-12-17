@@ -27,7 +27,8 @@ PAPER_API = "https://paper-api.pypsx.com"
 # commonly shipped by supported Ubuntu LTS releases (including Python 3.8).
 PKT = timezone(timedelta(hours=5), "PKT")
 STATE_VERSION = 1
-DEFAULT_CAPITAL = 100.0
+MAX_CAPITAL = 500.0
+DEFAULT_CAPITAL = MAX_CAPITAL
 FAST_WINDOW = 5
 SLOW_WINDOW = 20
 OPEN_ORDER_STATUSES = {"QUEUED", "NEW", "PENDING", "OPEN", "PARTIALLY_FILLED",
@@ -98,8 +99,8 @@ def read_state(path, *, allow_halted=False):
     capital_limit = state.get("capital_limit")
     if (isinstance(capital_limit, bool) or not isinstance(capital_limit, (int, float))
             or not math.isfinite(capital_limit)
-            or not (0 < capital_limit <= DEFAULT_CAPITAL)):
-        raise RuntimeError("Agent state capital limit is outside the PKR 100 paper cap")
+            or not (0 < capital_limit <= MAX_CAPITAL)):
+        raise RuntimeError("Agent state capital limit is outside the PKR 500 paper cap")
     if state.get("halted") and not allow_halted:
         raise RuntimeError("Agent is halted: " + state.get("halt_reason", "unknown reason"))
     return state
@@ -416,8 +417,8 @@ def initialize(client, state_path, *, symbol, account_id, capital_limit=DEFAULT_
                fast=FAST_WINDOW, slow=SLOW_WINDOW):
     if Path(state_path).exists():
         raise RuntimeError(f"State already exists: {state_path}")
-    if not (0 < capital_limit <= DEFAULT_CAPITAL):
-        raise ValueError("The initial paper agent is hard-capped at PKR 100")
+    if not (0 < capital_limit <= MAX_CAPITAL):
+        raise ValueError("The initial paper agent is hard-capped at PKR 500")
     if fast != FAST_WINDOW or slow != SLOW_WINDOW:
         raise ValueError("The PSX paper agent is fixed to the SMA 5/20 rule")
     accounts = client.accounts()
@@ -530,7 +531,7 @@ def reconcile_pending(client, state):
         if pending["side"] == "BUY":
             total_debit = delta_notional + fee_delta
             if total_debit > state["cash"] + 1e-6:
-                halt(state, "Paper fill and fees exceed the local PKR 100 ledger cap")
+                halt(state, "Paper fill and fees exceed the local PKR 500 ledger cap")
                 return True
             state["cash"] -= total_debit
             state["units"] += delta_qty
@@ -761,7 +762,7 @@ def run_cycle(client, state_path):
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    init = sub.add_parser("init", help="Create a clean, PKR 100-capped paper portfolio")
+    init = sub.add_parser("init", help="Create a clean, PKR 500-capped paper portfolio")
     init.add_argument("--symbol", required=True, help="One PSX listed share symbol")
     init.add_argument("--account-id", required=True, help="Dedicated pyPSX paper account ID")
     init.add_argument("--state", type=Path, required=True)

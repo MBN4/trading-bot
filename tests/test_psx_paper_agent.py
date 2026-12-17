@@ -139,7 +139,7 @@ class PSXPaperAgentTestCase(unittest.TestCase):
         return True
 
     def init_agent(self, client, **overrides):
-        options = {"symbol": "OGDC", "account_id": "ACC1"}
+        options = {"symbol": "OGDC", "account_id": "ACC1", "capital_limit": 100.0}
         options.update(overrides)
         return psx.initialize(client, self.state_path, **options)
 
@@ -162,15 +162,15 @@ class PSXPaperAgentTestCase(unittest.TestCase):
 
     def test_initialize_writes_checksummed_paper_state_with_fixed_rule(self):
         client = FakeClient(initial_history())
-        state = self.init_agent(client)
+        state = psx.initialize(client, self.state_path, symbol="OGDC", account_id="ACC1")
 
         self.assertTrue(self.state_path.exists())
         loaded = self.load_state()
         self.assertEqual(loaded["mode"], "psx_paper_only")
         self.assertEqual(loaded["provider"], "pyPSX paper API")
         self.assertEqual((loaded["fast"], loaded["slow"]), (5, 20))
-        self.assertEqual(loaded["capital_limit"], 100.0)
-        self.assertEqual(loaded["cash"], 100.0)
+        self.assertEqual(loaded["capital_limit"], 500.0)
+        self.assertEqual(loaded["cash"], 500.0)
         self.assertEqual(loaded["units"], 0.0)
         self.assertIsNone(loaded["pending"])
         self.assertFalse(loaded["halted"])
@@ -189,7 +189,7 @@ class PSXPaperAgentTestCase(unittest.TestCase):
 
     def test_initialize_rejects_unsafe_or_incomplete_configuration(self):
         cases = [
-            ("capital cap", {"capital_limit": 100.01}, {}),
+            ("capital cap", {"capital_limit": 500.01}, {}),
             ("zero capital", {"capital_limit": 0.0}, {}),
             ("non-fixed fast", {"fast": 4, "slow": 20}, {}),
             ("non-fixed slow", {"fast": 5, "slow": 30}, {}),
@@ -234,7 +234,7 @@ class PSXPaperAgentTestCase(unittest.TestCase):
             self.load_state()
 
         raw["mode"] = "psx_paper_only"
-        raw["capital_limit"] = 1000.0
+        raw["capital_limit"] = 500.01
         raw["checksum"] = psx.checksum(raw)
         self.state_path.write_text(json.dumps(raw))
         with self.assertRaises(RuntimeError):
@@ -258,6 +258,23 @@ class PSXPaperAgentTestCase(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 with psx.state_lock(self.state_path):
                     pass
+
+    def test_default_capital_500_can_buy_one_ogdc_priced_share(self):
+        history = initial_history(price=282.56)
+        client = FakeClient(history, quote_data=quote(282.56, bid=282.0, ask=282.56))
+        state = psx.initialize(client, self.state_path, symbol="OGDC", account_id="ACC1")
+        self.assertEqual(state["capital_limit"], 500.0)
+        self.assertEqual(state["cash"], 500.0)
+        self.add_buy_candle(client, base=282.56, close=300.0)
+
+        result = psx.run_cycle(client, self.state_path)
+        self.assertEqual(result["action"], "processed")
+        state = self.load_state()
+        self.assertEqual(len(client.posts), 1)
+        self.assertEqual(client.posts[0]["side"], "BUY")
+        self.assertEqual(client.posts[0]["quantity"], 1)
+        self.assertEqual(client.posts[0]["limit_price"], 282.56)
+        self.assertEqual(state["pending"]["kind"], "order")
 
     def test_buy_then_sell_flow_updates_paper_ledger_and_never_duplicates(self):
         client, result = self.submit_buy()
@@ -432,7 +449,8 @@ class PSXPaperAgentTestCase(unittest.TestCase):
         # A fresh agent whose known order disappears also halts.
         second_path = Path(self.tempdir.name) / "second.json"
         other = FakeClient(initial_history())
-        psx.initialize(other, second_path, symbol="OGDC", account_id="ACC1")
+        psx.initialize(other, second_path, symbol="OGDC", account_id="ACC1",
+                       capital_limit=100.0)
         self.add_buy_candle(other)
         psx.run_cycle(other, second_path)
         other.orders_data = []
@@ -526,7 +544,8 @@ class PSXPaperAgentTestCase(unittest.TestCase):
         # A pending decision that was not submitted becomes stale once a later candle arrives.
         other_path = Path(self.tempdir.name) / "stale.json"
         other = FakeClient(initial_history(), market={"is_open": False, "session": "CLOSED"})
-        psx.initialize(other, other_path, symbol="OGDC", account_id="ACC1")
+        psx.initialize(other, other_path, symbol="OGDC", account_id="ACC1",
+                       capital_limit=100.0)
         self.add_buy_candle(other)
         psx.run_cycle(other, other_path)
         self.assertEqual(psx.read_state(other_path)["pending"]["kind"], "decision")

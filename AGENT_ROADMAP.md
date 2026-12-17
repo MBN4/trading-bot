@@ -55,7 +55,7 @@ durable audit record; rerunning the same input cannot duplicate an action.
 and end-to-end paper observation are pending.**
 `psx_paper_agent.py` and `deploy/trading-bot-psx-paper.service` implement a
 single-symbol unattended paper loop for the pyPSX paper API. It uses a local
-PKR 100 ledger, fixed SMA 5/20 signals (other windows are rejected), fresh-quote
+PKR 500 ledger, fixed SMA 5/20 signals (other windows are rejected), fresh-quote
 checks, LIMIT paper orders, durable order intents, restart reconciliation,
 checksummed state, a process lock, and fail-closed behavior. The API host is
 hard-coded to the paper host and only `PK_` credentials are accepted. README
@@ -75,8 +75,8 @@ paper account.
 This is not a live-trading agent or evidence of a profitable strategy. It has
 not yet been operated against the user's configured account or evaluated on
 permitted PSX data. Provider behavior, fee fields, fills, and recovery still
-need end-to-end paper observation. The bot cannot ensure profit and a PKR 100
-budget may be too small for even one share after transaction costs.
+need end-to-end paper observation. The bot cannot ensure profit and a PKR 500
+budget may still be too small for some shares after transaction costs.
 
 Remaining work is to configure and observe the PSX paper runtime. Once
 configured, it should check the
@@ -97,7 +97,7 @@ must fail closed when data, account state, or order state cannot be verified.
 
 pyPSX is the first paper adapter. Its docs specify that a paper key (`PK_`)
 uses the paper API and its virtual paper account has PKR 1,000,000. The agent
-enforces the user's separate PKR 100 capital ceiling internally and abstains
+enforces the user's separate PKR 500 capital ceiling internally and abstains
 whenever estimated order value plus costs does not fit. The provider's paper
 balance must never be mistaken for the user's money. Credentials belong in
 environment/service secrets, never in the repo. Before initialization, the
@@ -110,7 +110,7 @@ Compare results with cash and cost-matched buy-and-hold on unseen PSX data.
 **Done when:** the process starts at boot, runs unattended through trading
 sessions, and remains stable through restarts, duplicate data, missing/stale
 data, malformed input, partial fills, rate limits, and simulated execution
-failures. It sends paper orders only, enforces the PKR 100 cap, and has
+failures. It sends paper orders only, enforces the PKR 500 cap, and has
 verified state recovery plus operator alerts.
 
 ### Stage 3 — Broker/provider selection and sandbox adapter
@@ -152,13 +152,13 @@ guarantee profits or prevent losses, outages, slippage, or exchange failures.
 - Symbols/universe, account type, and whether the selected provider has a
   paper or sandbox mode.
 - Maximum capital, per-order notional, total exposure, and daily loss stop. The
-  requested starting amount is PKR 100. At the indicative mid-market rate on
-  2026-12-10 this is a very small PSX account. PSX regular-market lots are
-  one share, but broker account minimums and costs still apply. As one
+  requested starting amount is PKR 500 (raised from PKR 100 by the owner on
+  2026-12-17). This is still a very small PSX account. PSX regular-market lots
+  are one share, but broker account minimums and costs still apply. As one
   provider-specific example, [pyPSX documents](https://docs.pypsx.com/fees/)
-  a PKR 5 minimum CDC fee on each
-  paper order; a buy and sell at PKR 100 would therefore incur PKR 10 in those
-  minimum fees alone, before commission, tax, and other live broker charges.
+  a PKR 5 minimum CDC fee on each paper order; a buy and sell would therefore
+  incur at least PKR 10 in those minimum fees alone, before commission, tax,
+  and other live broker charges.
   This rate is not universal: use the selected broker's actual schedule.
 - Hosting and alert destination for an always-on process.
 

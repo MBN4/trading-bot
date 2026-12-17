@@ -51,14 +51,26 @@ durable audit record; rerunning the same input cannot duplicate an action.
 
 ### Stage 2 — Paper runtime
 
-**Status: implementation merged; configuration and end-to-end paper observation
-are pending.**
+**Status: implementation merged, with offline hardening tests; configuration
+and end-to-end paper observation are pending.**
 `psx_paper_agent.py` and `deploy/trading-bot-psx-paper.service` implement a
 single-symbol unattended paper loop for the pyPSX paper API. It uses a local
-PKR 100 ledger, fixed SMA 5/20 signals, fresh-quote checks, LIMIT paper orders,
-durable order intents, restart reconciliation, checksummed state, a process
-lock, and fail-closed behavior. The API host is hard-coded to the paper host
-and only `PK_` credentials are accepted. README documents local setup.
+PKR 100 ledger, fixed SMA 5/20 signals (other windows are rejected), fresh-quote
+checks, LIMIT paper orders, durable order intents, restart reconciliation,
+checksummed state, a process lock, and fail-closed behavior. The API host is
+hard-coded to the paper host and only `PK_` credentials are accepted. README
+documents local setup.
+
+Offline unit tests in `tests/test_psx_paper_agent.py` now cover initialization
+guards, checksum/mode/strategy validation, locking, buy/sell ledger accounting,
+partial fills, stale or missing quotes, cost-blocked buys, ambiguous POST
+reconciliation with no duplicate retry, missing/ambiguous provider orders,
+position mismatches, revised/missing history, missed-session and stale-decision
+halts, terminal no-fill alerts, bounded status output, provider response
+validation, and optional webhook alerts. The runtime also halts instead of
+skipping missed sessions and sets state files owner-only via the service
+`UMask`. These tests use a fake provider; they are not evidence from a real
+paper account.
 
 This is not a live-trading agent or evidence of a profitable strategy. It has
 not yet been operated against the user's configured account or evaluated on

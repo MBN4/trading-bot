@@ -28,6 +28,11 @@ PAPER_API = "https://paper-api.pypsx.com"
 PKT = timezone(timedelta(hours=5), "PKT")
 STATE_VERSION = 1
 DEFAULT_CAPITAL = 100.0
+FAST_WINDOW = 5
+SLOW_WINDOW = 20
+OPEN_ORDER_STATUSES = {"QUEUED", "NEW", "PENDING", "OPEN", "PARTIALLY_FILLED",
+                       "PARTIAL", "PENDING_CANCEL"}
+ALERT_WEBHOOK_ENV = "PSX_AGENT_ALERT_WEBHOOK_URL"
 MIN_CDC_PER_ORDER = 5.0
 DEFAULT_COMMISSION_RATE = 0.0015
 EXTRA_FEE_RESERVE_RATE = 0.02
@@ -86,6 +91,15 @@ def read_state(path, *, allow_halted=False):
         raise RuntimeError("Unsupported or malformed agent state")
     if state.get("checksum") != checksum(state):
         raise RuntimeError("Agent state checksum mismatch; stop and restore a known-good copy")
+    if state.get("mode") != "psx_paper_only":
+        raise RuntimeError("Unsupported agent mode; only psx_paper_only is allowed")
+    if state.get("fast") != FAST_WINDOW or state.get("slow") != SLOW_WINDOW:
+        raise RuntimeError("Unsupported SMA windows; the PSX paper agent is fixed to 5/20")
+    capital_limit = state.get("capital_limit")
+    if (isinstance(capital_limit, bool) or not isinstance(capital_limit, (int, float))
+            or not math.isfinite(capital_limit)
+            or not (0 < capital_limit <= DEFAULT_CAPITAL)):
+        raise RuntimeError("Agent state capital limit is outside the PKR 100 paper cap")
     if state.get("halted") and not allow_halted:
         raise RuntimeError("Agent is halted: " + state.get("halt_reason", "unknown reason"))
     return state
@@ -103,6 +117,40 @@ def record(state, kind, **fields):
     # Keep state bounded while retaining a useful recent audit trail.
     state["events"] = state["events"][-2000:]
     return item
+
+
+def send_alert(event, message, **fields):
+    """Best-effort optional webhook alert; never changes trading state."""
+    url = os.environ.get(ALERT_WEBHOOK_ENV, "").strip()
+    if not url:
+        return False
+    if not (url.startswith("https://") or url.startswith("http://")):
+        print("WARNING: alert webhook must be an http(s) URL; skipping",
+              file=sys.stderr, flush=True)
+        return False
+    payload = {
+        "source": "trading-bot-psx-paper-agent",
+        "event": event,
+        "message": message,
+        "at": datetime.now(PKT).isoformat(),
+    }
+    payload.update(fields)
+    payload["text"] = f"[PSX paper] {event}: {message}"
+    request = Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json",
+                 "User-Agent": "trading-bot-psx-paper-agent/1.0"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=5) as response:
+            response.read(1024)
+        return True
+    except Exception as exc:
+        print(f"WARNING: alert delivery failed ({type(exc).__name__}); "
+              "trading state is unchanged", file=sys.stderr, flush=True)
+        return False
 
 
 def finite_number(value, name):
@@ -175,17 +223,20 @@ class PyPSXPaperClient:
 
     @staticmethod
     def rows(payload, *keys):
+        rows = None
         if isinstance(payload, list):
-            return payload
-        if isinstance(payload, dict):
+            rows = payload
+        elif isinstance(payload, dict):
             for key in keys:
                 value = payload.get(key)
                 if isinstance(value, list):
-                    return value
-            data = payload.get("data")
-            if isinstance(data, list):
-                return data
-        raise ProviderError("pyPSX returned an unexpected list response")
+                    rows = value
+                    break
+            if rows is None and isinstance(payload.get("data"), list):
+                rows = payload["data"]
+        if not isinstance(rows, list) or not all(isinstance(item, dict) for item in rows):
+            raise ProviderError("pyPSX returned an unexpected or malformed list response")
+        return rows
 
     def accounts(self):
         return self.rows(self.request("GET", "/accounts"), "accounts")
@@ -211,10 +262,22 @@ class PyPSXPaperClient:
                 close = finite_number(row["close"], "daily close")
                 open_price = finite_number(row.get("open", close), "daily open")
                 volume = finite_number(row.get("volume", 0), "daily volume")
-            except (KeyError, ValueError) as exc:
+            except (KeyError, ValueError, RuntimeError) as exc:
                 raise ProviderError(f"Malformed pyPSX daily row: {exc}") from exc
             if min(open_price, close) <= 0 or volume < 0:
                 raise ProviderError("pyPSX history contains invalid prices or volume")
+            try:
+                high_price = (finite_number(row["high"], "daily high")
+                              if row.get("high") is not None else None)
+                low_price = (finite_number(row["low"], "daily low")
+                             if row.get("low") is not None else None)
+            except RuntimeError as exc:
+                raise ProviderError(f"Malformed pyPSX daily row: {exc}") from exc
+            if high_price is not None and high_price < max(open_price, close):
+                raise ProviderError("pyPSX history contains a high below open/close")
+            if low_price is not None and (low_price <= 0
+                                          or low_price > min(open_price, close)):
+                raise ProviderError("pyPSX history contains a low above open/close")
             result.append({"date": str(day), "open": open_price,
                            "close": close, "volume": volume})
         result.sort(key=lambda item: item["date"])
@@ -252,30 +315,62 @@ def get_symbol_position(positions, symbol):
     if not matches:
         return 0.0
     item = matches[0]
-    return finite_number(item.get("quantity", item.get("qty", 0)), "position quantity")
+    value = finite_number(item.get("quantity", item.get("qty", 0)), "position quantity")
+    if value < 0:
+        raise ProviderError("Provider returned a negative position quantity")
+    rounded = round(value)
+    if abs(value - rounded) > 1e-6:
+        raise ProviderError("Provider returned a fractional PSX share quantity")
+    return float(rounded)
 
 
 def get_order_id(order):
-    return str(order.get("order_id", order.get("id", "")))
+    if not isinstance(order, dict):
+        raise ProviderError("Provider returned a malformed order object")
+    value = order.get("order_id", order.get("id"))
+    return "" if value is None else str(value)
 
 
 def order_matches_intent(order, intent):
+    if not isinstance(order, dict):
+        return False
     created = str(order.get("created_at", ""))
     try:
         created_at = datetime.fromisoformat(created.replace("Z", "+00:00"))
         intent_at = datetime.fromisoformat(intent["created_at"])
-    except (ValueError, KeyError):
+        quantity = finite_number(order.get("quantity"), "order quantity")
+    except (ValueError, TypeError, KeyError, RuntimeError):
+        return False
+    rounded_quantity = round(quantity)
+    if abs(quantity - rounded_quantity) > 1e-6 or rounded_quantity != intent["quantity"]:
         return False
     if created_at.tzinfo is None:
         created_at = created_at.replace(tzinfo=PKT)
     if intent_at.tzinfo is None:
         intent_at = intent_at.replace(tzinfo=PKT)
     age = (created_at - intent_at).total_seconds()
-    return (0 <= age <= UNKNOWN_ORDER_GRACE_SECONDS
-            and str(order.get("symbol", "")).upper() == intent["symbol"]
-            and str(order.get("side", "")).upper() == intent["side"]
-            and int(float(order.get("quantity", -1))) == intent["quantity"]
-            and str(order.get("order_type", "")).upper() == "LIMIT")
+    if not (0 <= age <= UNKNOWN_ORDER_GRACE_SECONDS):
+        return False
+    if str(order.get("symbol", "")).upper() != intent["symbol"]:
+        return False
+    if str(order.get("side", "")).upper() != intent["side"]:
+        return False
+    if str(order.get("order_type", "")).upper() != "LIMIT":
+        return False
+    order_account = order.get("account_id")
+    intent_account = intent.get("account_id")
+    if (order_account not in (None, "") and intent_account not in (None, "")
+            and str(order_account) != str(intent_account)):
+        return False
+    if order.get("limit_price") is not None and intent.get("limit_price") is not None:
+        try:
+            limit_price = finite_number(order["limit_price"], "limit price")
+            intent_limit = finite_number(intent["limit_price"], "limit price")
+        except RuntimeError:
+            return False
+        if abs(limit_price - intent_limit) > 0.005:
+            return False
+    return True
 
 
 def estimated_order_fees(notional):
@@ -318,27 +413,28 @@ def validate_history_prefix(state, history):
 
 
 def initialize(client, state_path, *, symbol, account_id, capital_limit=DEFAULT_CAPITAL,
-               fast=5, slow=20):
+               fast=FAST_WINDOW, slow=SLOW_WINDOW):
+    if Path(state_path).exists():
+        raise RuntimeError(f"State already exists: {state_path}")
     if not (0 < capital_limit <= DEFAULT_CAPITAL):
         raise ValueError("The initial paper agent is hard-capped at PKR 100")
-    if not (0 < fast < slow):
-        raise ValueError("SMA windows must satisfy 0 < fast < slow")
+    if fast != FAST_WINDOW or slow != SLOW_WINDOW:
+        raise ValueError("The PSX paper agent is fixed to the SMA 5/20 rule")
     accounts = client.accounts()
     if not any(str(item.get("account_id", item.get("id", ""))) == account_id
                for item in accounts):
         raise ValueError("--account-id is not present in the pyPSX paper accounts")
-    if any(finite_number(item.get("quantity", item.get("qty", 0)), "position quantity") > 0
+    if any(finite_number(item.get("quantity", item.get("qty", 0)), "position quantity") != 0
            for item in client.positions()):
         raise ValueError("Paper account already has positions; use a clean dedicated account")
     open_orders = [item for item in client.orders()
-                   if str(item.get("status", "")).upper()
-                   in {"QUEUED", "NEW", "PARTIALLY_FILLED", "PARTIAL"}]
+                   if str(item.get("status", "")).upper() in OPEN_ORDER_STATUSES]
     if open_orders:
         raise ValueError("Paper account has open orders; use a clean dedicated account")
     today = datetime.now(PKT).date()
     history = completed_history(client, symbol, today)
-    if len(history) < slow:
-        raise ValueError(f"Need at least {slow} completed daily candles; provider returned {len(history)}")
+    if len(history) < SLOW_WINDOW:
+        raise ValueError(f"Need at least {SLOW_WINDOW} completed daily candles; provider returned {len(history)}")
     state = {
         "version": STATE_VERSION,
         "mode": "psx_paper_only",
@@ -350,8 +446,8 @@ def initialize(client, state_path, *, symbol, account_id, capital_limit=DEFAULT_
         "cash": float(capital_limit),
         "units": 0.0,
         "cost_basis": 0.0,
-        "fast": fast,
-        "slow": slow,
+        "fast": FAST_WINDOW,
+        "slow": SLOW_WINDOW,
         "last_evaluated_date": history[-1]["date"],
         "processed_bars": history[-180:],
         "pending": None,
@@ -359,8 +455,7 @@ def initialize(client, state_path, *, symbol, account_id, capital_limit=DEFAULT_
         "halt_reason": None,
         "events": [],
     }
-    state["checksum"] = checksum(state)
-    atomic_json(state_path, state)
+    save_state(state_path, state)
     return state
 
 
@@ -368,6 +463,7 @@ def halt(state, reason):
     state["halted"] = True
     state["halt_reason"] = reason
     record(state, "AGENT_HALTED", reason=reason)
+    send_alert("AGENT_HALTED", reason, symbol=state.get("symbol"))
 
 
 def reconcile_pending(client, state):
@@ -399,11 +495,17 @@ def reconcile_pending(client, state):
         order = matches[0]
 
     cumulative_qty = finite_number(order.get("filled_qty", order.get("filled_quantity", 0)), "filled quantity")
+    if cumulative_qty < 0:
+        halt(state, "Provider returned a negative filled quantity")
+        return True
     average = order.get("filled_avg_price", order.get("avg_fill_price"))
     if average is None and cumulative_qty > 0:
         halt(state, "Provider reports a fill without an average fill price")
         return True
     average = finite_number(average, "average fill price") if average is not None else 0.0
+    if cumulative_qty > 0 and average <= 0:
+        halt(state, "Provider reports a fill with a non-positive average fill price")
+        return True
     previous_qty = float(pending.get("applied_qty", 0.0))
     previous_notional = float(pending.get("applied_notional", 0.0))
     cumulative_notional = cumulative_qty * average
@@ -420,13 +522,16 @@ def reconcile_pending(client, state):
             # Conservative fallback when an order response omits fee totals.
             fee_delta = estimated_order_fees(cumulative_notional) - float(pending.get("applied_fees", 0.0))
         else:
-            fee_delta = max(0.0, finite_number(fees_total, "order fees") - float(pending.get("applied_fees", 0.0)))
+            fees_total = finite_number(fees_total, "order fees")
+            if fees_total < 0:
+                halt(state, "Provider returned negative order fees")
+                return True
+            fee_delta = max(0.0, fees_total - float(pending.get("applied_fees", 0.0)))
         if pending["side"] == "BUY":
             total_debit = delta_notional + fee_delta
             if total_debit > state["cash"] + 1e-6:
                 halt(state, "Paper fill and fees exceed the local PKR 100 ledger cap")
                 return True
-            old_units = state["units"]
             state["cash"] -= total_debit
             state["units"] += delta_qty
             state["cost_basis"] += total_debit
@@ -443,16 +548,22 @@ def reconcile_pending(client, state):
                 state["cost_basis"] = 0.0
         pending["applied_qty"] = cumulative_qty
         pending["applied_notional"] = cumulative_notional
-        pending["applied_fees"] = (finite_number(fees_total, "order fees")
-                                    if fees_total is not None else estimated_order_fees(cumulative_notional))
+        pending["applied_fees"] = (fees_total if fees_total is not None
+                                    else estimated_order_fees(cumulative_notional))
         record(state, "FILL_RECONCILED", order_id=pending["order_id"],
                side=pending["side"], quantity=delta_qty,
                average_price=delta_notional / delta_qty,
                fees=fee_delta, status=status)
 
     if status in {"FILLED", "CANCELED", "CANCELLED", "REJECTED", "EXPIRED"}:
+        if status == "FILLED" and cumulative_qty <= 0:
+            halt(state, "Provider marked order FILLED but reported no filled quantity")
+            return True
         if status != "FILLED" and cumulative_qty == 0:
             record(state, "ORDER_TERMINAL_NO_FILL", order_id=pending["order_id"], status=status)
+            send_alert("ORDER_TERMINAL_NO_FILL",
+                       f"Paper {pending['side']} order {pending['order_id']} ended {status} with no fill",
+                       symbol=state.get("symbol"), order_id=pending["order_id"], status=status)
         state["pending"] = None
     return True
 
@@ -482,6 +593,9 @@ def submit_pending(client, state, market_status):
             record(state, "ORDER_DEFERRED", reason="no_live_ask")
             return False
         price = finite_number(ask, "ask price")
+        if price <= 0:
+            halt(state, "Invalid ask price for paper buy")
+            return True
         units = safe_buy_quantity(state["cash"], state["capital_limit"], state["units"], price)
         if units < 1:
             record(state, "BUY_BLOCKED", reason="capital_below_one_share_plus_cost_reserve",
@@ -499,13 +613,16 @@ def submit_pending(client, state, market_status):
         if state["units"] < 1:
             halt(state, "Sell decision exists but local ledger has no shares")
             return True
+        quantity = int(round(state["units"]))
+        if abs(state["units"] - quantity) > 1e-6:
+            halt(state, "Local ledger holds a fractional PSX share quantity")
+            return True
         bid = quote.get("bid_price")
         if bid is None:
             bid = quote.get("price")
         if bid is None:
             record(state, "ORDER_DEFERRED", reason="no_live_bid")
             return False
-        quantity = int(state["units"])
         limit_price = finite_number(bid, "bid price")
         if limit_price <= 0 or quantity <= 0:
             halt(state, "Invalid share quantity or bid for paper sell")
@@ -514,6 +631,7 @@ def submit_pending(client, state, market_status):
     intent = {
         "kind": "intent",
         "symbol": state["symbol"],
+        "account_id": state["account_id"],
         "side": side,
         "quantity": quantity,
         "order_type": "LIMIT",
@@ -548,8 +666,23 @@ def run_cycle(client, state_path):
 
         history = completed_history(client, state["symbol"], today)
         validate_history_prefix(state, history)
-        newest_day = history[-1]["date"] if history else None
-        if state.get("pending") is None and newest_day and newest_day > state["last_evaluated_date"]:
+        new_rows = [row for row in history if row["date"] > state["last_evaluated_date"]]
+        pending_kind = (state.get("pending") or {}).get("kind")
+        if pending_kind == "decision" and new_rows:
+            reason = (f"Pending {state['pending']['side']} decision from "
+                      f"{state['pending']['signal_date']} became stale because a later "
+                      "completed candle arrived")
+            halt(state, reason)
+            save_state(state_path, state)
+            raise RuntimeError(reason)
+        if state.get("pending") is None and len(new_rows) > 1:
+            reason = (f"{len(new_rows)} completed candles arrived since last evaluation on "
+                      f"{state['last_evaluated_date']}; refusing to skip missed sessions")
+            halt(state, reason)
+            save_state(state_path, state)
+            raise RuntimeError(reason)
+        if state.get("pending") is None and len(new_rows) == 1:
+            newest_day = new_rows[-1]["date"]
             closes = [row["close"] for row in history]
             target = signal(closes, state["fast"], state["slow"])
             if state["units"] > 0 and not target:
@@ -580,15 +713,29 @@ def run_cycle(client, state_path):
                     if not exc.ambiguous:
                         state["pending"] = None
                         record(state, "ORDER_REJECTED", error=str(exc))
+                        send_alert("ORDER_REJECTED", str(exc), symbol=state.get("symbol"),
+                                   side=intent["side"])
                         save_state(state_path, state)
                         raise
                     record(state, "ORDER_SUBMISSION_AMBIGUOUS", error=str(exc))
+                    send_alert("ORDER_SUBMISSION_AMBIGUOUS", str(exc),
+                               symbol=state.get("symbol"), side=intent["side"])
                     save_state(state_path, state)
                     return {"action": "reconcile_next_poll", "error": str(exc)}
-                order_id = get_order_id(response)
+                try:
+                    order_id = get_order_id(response)
+                except ProviderError as exc:
+                    record(state, "ORDER_SUBMISSION_AMBIGUOUS", error=str(exc))
+                    send_alert("ORDER_SUBMISSION_AMBIGUOUS", str(exc),
+                               symbol=state.get("symbol"), side=intent["side"])
+                    save_state(state_path, state)
+                    return {"action": "reconcile_next_poll", "error": str(exc)}
                 if not order_id:
                     record(state, "ORDER_SUBMISSION_AMBIGUOUS",
                            error="Provider response omitted order_id")
+                    send_alert("ORDER_SUBMISSION_AMBIGUOUS",
+                               "Provider response omitted order_id",
+                               symbol=state.get("symbol"), side=intent["side"])
                     save_state(state_path, state)
                     return {"action": "reconcile_next_poll", "response": response}
                 state["pending"]["kind"] = "order"
@@ -597,6 +744,9 @@ def run_cycle(client, state_path):
                        symbol=state["symbol"], side=intent["side"],
                        quantity=intent["quantity"], limit_price=intent["limit_price"])
             save_state(state_path, state)
+        if state.get("halted"):
+            save_state(state_path, state)
+            raise RuntimeError(state["halt_reason"])
         remote_units = get_symbol_position(client.positions(), state["symbol"])
         if state.get("pending") is None and abs(remote_units - state["units"]) > 1e-6:
             halt(state, f"Provider position {remote_units} differs from local ledger {state['units']}")
@@ -616,8 +766,8 @@ def build_parser():
     init.add_argument("--account-id", required=True, help="Dedicated pyPSX paper account ID")
     init.add_argument("--state", type=Path, required=True)
     init.add_argument("--capital-limit", type=float, default=DEFAULT_CAPITAL)
-    init.add_argument("--fast", type=int, default=5)
-    init.add_argument("--slow", type=int, default=20)
+    init.add_argument("--fast", type=int, default=FAST_WINDOW)
+    init.add_argument("--slow", type=int, default=SLOW_WINDOW)
     sub.add_parser("accounts", help="List paper account IDs for the configured PK_ key")
     run = sub.add_parser("run", help="Run one cycle or keep the agent running unattended")
     run.add_argument("--state", type=Path, required=True)
@@ -625,6 +775,8 @@ def build_parser():
     run.add_argument("--once", action="store_true")
     status = sub.add_parser("status", help="Show the local paper-agent state")
     status.add_argument("--state", type=Path, required=True)
+    status.add_argument("--events", type=int, default=10,
+                        help="Number of most recent audit events to print (default 10)")
     return parser
 
 
@@ -633,9 +785,15 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "status":
+            if args.events < 0:
+                raise ValueError("--events must be non-negative")
             state = read_state(args.state, allow_halted=True)
-            print(json.dumps({key: value for key, value in state.items()
-                              if key not in {"processed_bars", "checksum"}}, indent=2))
+            summary = {key: value for key, value in state.items()
+                       if key not in {"processed_bars", "checksum", "events"}}
+            summary["event_count"] = len(state.get("events", []))
+            summary["events"] = (state.get("events", [])[-args.events:]
+                                 if args.events else [])
+            print(json.dumps(summary, indent=2))
             return 0
         client = PyPSXPaperClient()
         if args.command == "accounts":
@@ -647,8 +805,6 @@ def main():
             } for item in accounts], indent=2))
             return 0
         if args.command == "init":
-            if args.state.exists():
-                raise RuntimeError(f"State already exists: {args.state}")
             symbol = args.symbol.strip().upper()
             if not symbol.replace("-", "").replace("_", "").isalnum():
                 raise ValueError("Invalid PSX symbol")

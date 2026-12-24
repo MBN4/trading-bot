@@ -1,28 +1,87 @@
 # Notes for contributors and coding agents
 
-**Project snapshot updated 2026-12-10.** PR #12 merged the pyPSX PSX
-paper-only runtime. The current environment has no paper credentials, chosen
-account/symbol, initialized local agent state, or paper trading history. A
-blank owner-only local credentials file is prepared outside the repository.
-See the README setup steps and roadmap for the remaining configuration gates.
-
 Read this first, then `README.md` and `RESEARCH_PLAN.md`. This repository is
 **public**: never put secrets, passphrases, tokens or personal data in this
 file or anywhere else in the repo.
 
+## Current status (snapshot 2026-12-24)
+
+This section is the single place for project status; the other docs link here.
+Update it when something below changes, and verify live numbers rather than
+trusting them.
+
+**The owner's goal:** a bot that trades PSX shares for them automatically,
+possibly with AI later. They have been told plainly that this can be built but
+that profit is unproven. Agreed order: run the paper bot, test the rule on real
+PSX history, try an AI version against the same bar, paper trade the winner for
+several months, and only then consider live trading with a licensed broker.
+
+| Part | State |
+|---|---|
+| PSX paper agent (`psx_paper_agent.py`) | **Running** on the owner's Linux laptop since about 2026-12-18 as the systemd user service `trading-bot-psx-paper.service`. Trades OGDC on a pyPSX paper account with a local PKR 500 ledger. Real API access works; only HOLD decisions so far (last evaluated candle seen: 2026-12-23). No order or fill has been observed yet. |
+| PSX alerts | Webhook configured through ntfy; the server accepted a test message. Whether it reached the owner's phone was not confirmed. |
+| PSX historical test | [PSX_TEST_PLAN.md](PSX_TEST_PLAN.md) was approved and frozen (PR #19). `psx_backtest.py` implements it (PR #20) and has run on synthetic data only. |
+| Real PSX history | **Blocked on permission.** The owner emailed pyPSX on 2026-12-24 asking to download and store history for personal backtesting. No reply yet. Nothing was downloaded, and no downloader exists. |
+| BTCUSDT forward test | Healthy in GitHub Actions: 49 of 90 verified observations through the 2026-12-22 candle; earliest possible finish 2027-02-01. Flat since 2026-10-10 because SMA 5 stayed below SMA 20, not because of a bug. |
+| Live trading | Does not exist, and the paper agent cannot do it. |
+
+**Next steps**
+
+1. When pyPSX replies, check that it covers downloading, storing and personal
+   backtesting. If there is no reply by about 2026-12-31, the owner should try
+   pyPSX's X or LinkedIn. Do not download history before permission is given.
+2. Meanwhile, find reliable sources for historical Treasury bill yields and PSX
+   daily price limits, which `psx_backtest.py` needs. Not started.
+3. With permission, build a downloader that writes the dataset format in the
+   README. The owner runs it on their laptop so keys stay there.
+4. Run `check`, `develop` and `confirm`. `holdout` needs prices through
+   2026-12-31, so it cannot run before January 2027.
+5. If 5/20 fails, accept it and do not retune. A new idea needs a new plan and
+   fresh data.
+
+**Laptop facts**
+
+- Checkout: `~/Desktop/trading-bot` on `main`, last known at PR #18. It does not
+  need the test program yet.
+- Credentials and the alert URL: `~/.config/trading-bot/psx-paper.env`. Agent
+  state: `~/.local/state/trading-bot/psx-paper-agent.json`. Never ask for or
+  repeat their contents; account IDs and alert URLs stay out of this repo too.
+- New API keys invalidate the old ones: update the env file, then run
+  `systemctl --user restart trading-bot-psx-paper.service`. This caused HTTP 401
+  errors on 2026-12-24.
+- "State already exists" from `init` is expected. Do not delete the state.
+- The laptop must be online on every trading day. If two or more completed
+  candles pile up, the agent halts by design.
+- Cloud sessions cannot see the laptop. Ask the owner to paste command output.
+- The owner is not a developer. Give plain-language steps and one copy-paste
+  command at a time.
+
+**Known limits**
+
+- PKR 500 buys one share priced up to about PKR 469 after the fee reserve, and
+  minimum fees alone cost about 2% of it per round trip.
+- The 3% daily-loss block only stops a new buy after a bad exit. It will rarely
+  trigger and is not a stop-loss.
+- In `daily_paper.py`, a permanent move of Binance's files would still look like
+  "not published yet" (HTTP 404) and pass quietly.
+- Test-plan fees were compared only with secondary guides, not the official PSX
+  or CDC schedules.
+- The BTCUSDT `-0.82%` holdout belongs to SMA 10/30, not the active 5/20 rule.
+
 ## What this project is
 
-Today this is a paper-only BTCUSDT forward test of the fixed SMA 5/20
-crossover (`sma-crossover-paper-v1`). The user has asked to develop it toward
-an automated trader for PSX equities in PKR. Track that transition in
-`AGENT_ROADMAP.md`. The BTCUSDT portfolio is a separate historic record, not
-the PSX strategy evidence. A pyPSX paper-only runtime now exists in
-`psx_paper_agent.py`; its API host is fixed to the provider's paper endpoint
-and it accepts only paper-key credentials. No live broker has been selected,
-so keep live execution disabled until the user picks an authorized provider
-and a sandbox stage is complete. Never claim guaranteed profit or “100%
-trained” performance. The current automated agent remains unverified against
-the user's account and is not evidence of profitability.
+Two separate paper-only systems share the fixed SMA 5/20 rule, which is not
+machine learning:
+
+1. **BTCUSDT forward test** (`sma-crossover-paper-v1`), run by GitHub Actions. It
+   is a historic research record, not evidence about PSX.
+2. **PSX paper agent**, run on the owner's laptop. Its API host is fixed to
+   pyPSX's paper endpoint and it accepts only `PK_` paper keys.
+
+No live broker has been selected. Keep live execution disabled until the owner
+picks an authorized provider and a sandbox stage is complete. Never claim
+guaranteed profit or "100% trained" performance. Stages are tracked in
+`AGENT_ROADMAP.md`.
 
 ## Hard rules (set by the owner)
 
@@ -36,6 +95,8 @@ the user's account and is not evidence of profitability.
   event JSON.
 - Run `python3 -m unittest discover -s tests` before and after any change;
   all tests must pass.
+- Never start a PSX download without documented permission, and never open the
+  `holdout` stage without the owner's explicit OK.
 - Work on a branch and open a PR. Don't push to `main`, and don't merge,
   without the owner's explicit OK.
 
@@ -43,7 +104,11 @@ the user's account and is not evidence of profitability.
 
 | Path | Purpose |
 |---|---|
-| `trading_agent.py` | Venue-neutral strategy/risk decision core; no execution adapter |
+| `psx_paper_agent.py`, `deploy/trading-bot-psx-paper.service` | PSX paper agent and its systemd user service |
+| `PSX_TEST_PLAN.md` | Frozen PSX test. Never change its rules, periods, costs or pass marks in response to results |
+| `psx_backtest.py`, `make_psx_demo.py` | Offline program for that plan, and its fake-data generator. `develop`, `confirm` and `holdout` run once each; do not delete results to rerun |
+| `data/psx/` | Git-ignored PSX dataset folder (does not exist yet) |
+| `trading_agent.py` | Venue-neutral strategy/risk decision core used by `paper.py`; the PSX agent does not use it |
 | `paper.py`, `daily_paper.py`, `research.py` | Portfolio engine, daily operator (`progress`, `update`, `auto-update`), registry tooling |
 | `AGENT_ROADMAP.md` | Staged transition plan, current constraints, and decisions needed before venue work |
 | `research_registry.json` | Source of truth for strategy versions, consumed holdouts, viewed-data dates |

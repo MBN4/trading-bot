@@ -17,10 +17,12 @@ data and conditions.
 - The repository is a deterministic, long-only moving-average strategy and
   paper portfolio system, not a machine-learning model or live trader.
 - The active paper baseline is `sma-crossover-paper-v1` (SMA 5/20).
-- The checked-in BTCUSDT historical holdout for that crypto baseline returned
-  `-0.82%`; buy-and-hold returned `+27.68%` over that period. The compared
-  strategy families did not pass their preregistered criteria. These results
-  are not evidence about PSX equities.
+- The checked-in BTCUSDT historical holdout (2024-03-14 to 2024-12-31)
+  returned `-0.82%`; buy-and-hold returned `+27.68%` over that period. That
+  run used SMA 10/30, the windows selected by its validation step, not the
+  active 5/20 baseline. In the separate strategy comparison, no family
+  champion passed the preregistered criteria. These results are not evidence
+  about PSX equities.
 - The user's target market is now Pakistan Stock Exchange (PSX) listed
   equities, with PKR-denominated capital. The old BTCUSDT workflow remains a
   separate historical paper record; it is not the PSX agent.

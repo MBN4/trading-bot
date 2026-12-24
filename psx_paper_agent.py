@@ -31,6 +31,8 @@ MAX_CAPITAL = 500.0
 DEFAULT_CAPITAL = MAX_CAPITAL
 FAST_WINDOW = 5
 SLOW_WINDOW = 20
+# Blocks a new buy after a larger close-to-close equity drop; not a stop-loss.
+MAX_DAILY_LOSS = 0.03
 OPEN_ORDER_STATUSES = {"QUEUED", "NEW", "PENDING", "OPEN", "PARTIALLY_FILLED",
                        "PARTIAL", "PENDING_CANCEL"}
 ALERT_WEBHOOK_ENV = "PSX_AGENT_ALERT_WEBHOOK_URL"
@@ -104,6 +106,12 @@ def read_state(path, *, allow_halted=False):
             or not math.isfinite(capital_limit)
             or not (0 < capital_limit <= MAX_CAPITAL)):
         raise RuntimeError("Agent state capital limit is outside the PKR 500 paper cap")
+    # Absent in state files created before the daily-loss block existed.
+    last_equity = state.get("last_equity")
+    if last_equity is not None and (
+            isinstance(last_equity, bool) or not isinstance(last_equity, (int, float))
+            or not math.isfinite(last_equity) or last_equity < 0):
+        raise RuntimeError("Agent state has an invalid last equity value")
     if state.get("halted") and not allow_halted:
         raise RuntimeError("Agent is halted: " + state.get("halt_reason", "unknown reason"))
     return state
@@ -482,6 +490,7 @@ def initialize(client, state_path, *, symbol, account_id, capital_limit=DEFAULT_
         "cash": float(capital_limit),
         "units": 0.0,
         "cost_basis": 0.0,
+        "last_equity": float(capital_limit),
         "fast": FAST_WINDOW,
         "slow": SLOW_WINDOW,
         "last_evaluated_date": history[-1]["date"],
@@ -721,10 +730,18 @@ def run_cycle(client, state_path):
             newest_day = new_rows[-1]["date"]
             closes = [row["close"] for row in history]
             target = signal(closes, state["fast"], state["slow"])
+            equity = state["cash"] + state["units"] * closes[-1]
+            previous_equity = state.get("last_equity")
+            daily_loss = (previous_equity is not None
+                          and equity < previous_equity * (1 - MAX_DAILY_LOSS))
             if state["units"] > 0 and not target:
                 state["pending"] = {"kind": "decision", "side": "SELL", "signal_date": newest_day}
                 record(state, "SIGNAL_ACCEPTED", side="SELL", signal_date=newest_day,
                        reason="sma_crossover_exit")
+            elif state["units"] == 0 and target and daily_loss:
+                record(state, "BUY_BLOCKED", side="BUY", signal_date=newest_day,
+                       reason="daily_loss_circuit_breaker", equity=equity,
+                       previous_equity=previous_equity, max_daily_loss=MAX_DAILY_LOSS)
             elif state["units"] == 0 and target:
                 state["pending"] = {"kind": "decision", "side": "BUY", "signal_date": newest_day}
                 record(state, "SIGNAL_ACCEPTED", side="BUY", signal_date=newest_day,
@@ -732,6 +749,7 @@ def run_cycle(client, state_path):
             else:
                 record(state, "CANDLE_PROCESSED", date=newest_day,
                        action="HOLD", close=closes[-1])
+            state["last_equity"] = equity
             state["last_evaluated_date"] = newest_day
             state["processed_bars"] = history[-180:]
             save_state(state_path, state)

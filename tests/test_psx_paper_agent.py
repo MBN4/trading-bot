@@ -320,6 +320,78 @@ class PSXPaperAgentTestCase(unittest.TestCase):
         self.assertEqual(state["cost_basis"], 0.0)
         self.assertNotIn("AGENT_HALTED", [event["type"] for event in state["events"]])
 
+    def sell_then_signal_buy(self, sell_price):
+        """Buy, exit at sell_price, then complete a candle that signals a buy."""
+        client, _ = self.submit_buy()
+        client.orders_data[0].update(status="FILLED", filled_qty=1.0,
+                                     filled_avg_price=80.0, total_fees=5.12)
+        client.positions_data = [{"symbol": "OGDC", "qty": 1}]
+        psx.run_cycle(client, self.state_path)
+        # Equity falls from 100 to 64.88 here, yet the exit must still go out.
+        client.history.append(next_day(client.history[-1], 1, close=50.0))
+        client.quote_data = quote(30.0)
+        psx.run_cycle(client, self.state_path)
+        self.assertEqual([post["side"] for post in client.posts], ["BUY", "SELL"])
+        self.assertAlmostEqual(self.load_state()["last_equity"], 64.88)
+        client.orders_data[1].update(status="FILLED", filled_qty=1.0,
+                                     filled_avg_price=sell_price, total_fees=5.2)
+        client.positions_data = []
+        client.history.append(next_day(client.history[-1], 1, close=200.0))
+        return client
+
+    def run_on_later_day(self, client, days=1):
+        real_datetime = datetime
+
+        class LaterDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return real_datetime.now(tz) + timedelta(days=days)
+
+        with patch.object(psx, "datetime", LaterDatetime):
+            return psx.run_cycle(client, self.state_path)
+
+    def test_daily_loss_blocks_one_new_buy_but_not_exits(self):
+        client = self.sell_then_signal_buy(sell_price=40.0)
+        self.run_on_later_day(client)
+        state = self.load_state()
+        self.assertEqual(len(client.posts), 2)
+        self.assertIsNone(state["pending"])
+        blocked = state["events"][-1]
+        self.assertEqual((blocked["type"], blocked["reason"]),
+                         ("BUY_BLOCKED", "daily_loss_circuit_breaker"))
+        self.assertAlmostEqual(blocked["previous_equity"], 64.88)
+        self.assertAlmostEqual(state["last_equity"], 49.68)
+
+        # Polling the same candle again must not retry the blocked buy, but
+        # the next candle, with no further loss, may buy.
+        self.run_on_later_day(client)
+        self.assertEqual(len(client.posts), 2)
+        client.history.append(next_day(client.history[-1], 1, close=200.0))
+        self.run_on_later_day(client, days=2)
+        self.assertEqual([post["side"] for post in client.posts], ["BUY", "SELL", "BUY"])
+
+    def test_loss_below_three_percent_does_not_block_a_buy(self):
+        client = self.sell_then_signal_buy(sell_price=53.9)  # about -2%
+        self.run_on_later_day(client)
+        self.assertEqual(client.posts[-1]["side"], "BUY")
+        self.assertEqual(len(client.posts), 3)
+
+    def test_state_without_equity_baseline_still_runs_and_gains_one(self):
+        client = FakeClient(initial_history(), quote_data=quote(80.0))
+        self.init_agent(client)
+        state = self.load_state()
+        del state["last_equity"]
+        psx.save_state(self.state_path, state)
+        self.add_buy_candle(client)
+        psx.run_cycle(client, self.state_path)
+        self.assertEqual(len(client.posts), 1)
+        state = self.load_state()
+        self.assertEqual(state["last_equity"], 100.0)
+        state["last_equity"] = -1.0
+        psx.save_state(self.state_path, state)
+        with self.assertRaisesRegex(RuntimeError, "last equity"):
+            self.load_state()
+
     def test_partial_fills_are_applied_once_and_accumulate(self):
         client, _ = self.submit_buy(price=40.0, base=40.0, close=48.0)
         self.assertEqual(client.posts[0]["quantity"], 2)

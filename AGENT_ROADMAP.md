@@ -109,6 +109,7 @@ load its completed historical warm-up window; the runtime does not choose
 securities automatically.
 
 Compare results with cash and cost-matched buy-and-hold on unseen PSX data.
+The approved method and pass marks are in [PSX_TEST_PLAN.md](PSX_TEST_PLAN.md).
 
 **Done when:** the process starts at boot, runs unattended through trading
 sessions, and remains stable through restarts, duplicate data, missing/stale

@@ -38,6 +38,9 @@ MIN_CDC_PER_ORDER = 5.0
 DEFAULT_COMMISSION_RATE = 0.0015
 EXTRA_FEE_RESERVE_RATE = 0.02
 UNKNOWN_ORDER_GRACE_SECONDS = 120
+# Tolerate brief network blips, then alert and keep reminding while failing.
+FAILURE_ALERT_THRESHOLD = 3
+FAILURE_ALERT_REPEAT_SECONDS = 6 * 60 * 60
 
 
 def canonical(value):
@@ -152,6 +155,38 @@ def send_alert(event, message, **fields):
         print(f"WARNING: alert delivery failed ({type(exc).__name__}); "
               "trading state is unchanged", file=sys.stderr, flush=True)
         return False
+
+
+class CycleFailureMonitor:
+    """Alert when unattended cycles keep failing; never touches trading state."""
+
+    def __init__(self, symbol=None):
+        self.symbol = symbol
+        self.failures = 0
+        self.last_alert = None
+
+    def failure(self, error):
+        self.failures += 1
+        if self.failures < FAILURE_ALERT_THRESHOLD:
+            return
+        now = time.monotonic()
+        if (self.last_alert is not None
+                and now - self.last_alert < FAILURE_ALERT_REPEAT_SECONDS):
+            return
+        # An undelivered alert is retried on the next failed cycle: the outage
+        # that stops the agent may also be blocking the webhook.
+        if send_alert("AGENT_CYCLE_FAILING",
+                      f"{self.failures} consecutive cycles failed; latest error: {error}",
+                      symbol=self.symbol, consecutive_failures=self.failures):
+            self.last_alert = now
+
+    def success(self):
+        if self.failures >= FAILURE_ALERT_THRESHOLD:
+            send_alert("AGENT_RECOVERED",
+                       f"Cycle succeeded after {self.failures} consecutive failures",
+                       symbol=self.symbol, consecutive_failures=self.failures)
+        self.failures = 0
+        self.last_alert = None
 
 
 def finite_number(value, name):
@@ -821,15 +856,28 @@ def main():
             return 0
         if args.poll_seconds < 10:
             raise ValueError("--poll-seconds must be at least 10")
-        while True:
+        if args.once:
             try:
                 print(json.dumps(run_cycle(client, args.state), sort_keys=True), flush=True)
             except (RuntimeError, ProviderError, OSError) as exc:
                 print(f"ERROR: {exc}", file=sys.stderr, flush=True)
-                if args.once:
-                    return 1
-            if args.once:
-                return 0
+                return 1
+            return 0
+        monitor = CycleFailureMonitor()
+        while True:
+            try:
+                result = run_cycle(client, args.state)
+            except Exception as exc:
+                # Includes unexpected errors: crashing here would only make the
+                # service restart in a loop that never raises an alert. Every
+                # cycle reloads the last durable state, exactly as a restart does.
+                error = f"{type(exc).__name__}: {exc}"
+                print(f"ERROR: {error}", file=sys.stderr, flush=True)
+                monitor.failure(error)
+            else:
+                print(json.dumps(result, sort_keys=True), flush=True)
+                monitor.symbol = result.get("symbol", monitor.symbol)
+                monitor.success()
             time.sleep(args.poll_seconds)
     except (OSError, ValueError, RuntimeError, ProviderError) as exc:
         parser.error(str(exc))

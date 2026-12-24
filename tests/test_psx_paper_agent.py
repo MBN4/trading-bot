@@ -747,6 +747,54 @@ class AlertTests(unittest.TestCase):
             with patch.object(psx, "urlopen", side_effect=URLError("offline")):
                 self.assertFalse(psx.send_alert("EVENT", "message"))
 
+    def run_loop(self, outcomes, *, delivered=None, clock=None):
+        """Drive the real `run` loop through outcomes, then stop it."""
+        alerts = []
+        delivered = iter(delivered or [])
+
+        def fake_alert(event, message, **fields):
+            alerts.append((event, message))
+            return next(delivered, True)
+
+        class StopLoop(BaseException):
+            pass
+
+        with patch.object(psx, "PyPSXPaperClient"), \
+                patch.object(psx, "run_cycle", side_effect=[*outcomes, StopLoop()]), \
+                patch.object(psx, "send_alert", fake_alert), \
+                patch.object(psx.time, "sleep"), \
+                patch.object(psx.time, "monotonic", side_effect=clock or (lambda: 100.0)), \
+                patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()), \
+                patch.object(sys, "argv", ["psx_paper_agent.py", "run", "--state", "unused"]):
+            with self.assertRaises(StopLoop):
+                psx.main()
+        return alerts
+
+    def test_brief_failures_do_not_alert(self):
+        error = psx.ProviderError("blip")
+        self.assertEqual(self.run_loop([error, error, {}, error, error, {}]), [])
+
+    def test_persistent_failure_alerts_once_then_reports_recovery(self):
+        error = psx.ProviderError("pyPSX HTTP 401: bad key")
+        alerts = self.run_loop([error] * 10 + [{}, {}])
+        self.assertEqual([item[0] for item in alerts],
+                         ["AGENT_CYCLE_FAILING", "AGENT_RECOVERED"])
+        self.assertIn("HTTP 401", alerts[0][1])
+
+    def test_unexpected_errors_are_alerted_instead_of_crashing_the_loop(self):
+        alerts = self.run_loop([ValueError("bad date")] * 3)
+        self.assertEqual([item[0] for item in alerts], ["AGENT_CYCLE_FAILING"])
+        self.assertIn("ValueError: bad date", alerts[0][1])
+
+    def test_undelivered_alert_is_retried_and_long_failures_send_reminders(self):
+        error = psx.ProviderError("offline")
+        alerts = self.run_loop([error] * 6, delivered=[False, True])
+        self.assertEqual(len(alerts), 2)
+        repeat = psx.FAILURE_ALERT_REPEAT_SECONDS
+        # The clock is read once per failure from the third failure onward.
+        alerts = self.run_loop([error] * 5, clock=[0.0, repeat - 1.0, repeat + 1.0])
+        self.assertEqual(len(alerts), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

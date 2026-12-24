@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
 import zipfile
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -157,7 +158,7 @@ class DailyPaperOperatorTests(unittest.TestCase):
             before = (state.read_bytes(), events.read_bytes())
 
             def not_found(day, dest_dir):
-                raise daily_paper.OperatorError('Not yet published by Binance Public Data: fake-url')
+                raise daily_paper.NotYetPublished('Not yet published by Binance Public Data: fake-url')
 
             args = argparse.Namespace(
                 state_root=state_root, retrieval_date=date(2026, 9, 3), synthetic_demo=True,
@@ -166,6 +167,42 @@ class DailyPaperOperatorTests(unittest.TestCase):
                 returncode = auto_update(args)
             self.assertEqual(returncode, 0)
             self.assertEqual(before, (state.read_bytes(), events.read_bytes()))
+
+    def test_auto_update_fails_on_any_download_error_except_not_published(self):
+        url = 'https://example.invalid/archive.zip'
+
+        class DroppedResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc_info):
+                return False
+
+            def read(self):
+                raise TimeoutError('read timed out')
+
+        def http_error(code):
+            return urllib.error.HTTPError(url, code, 'error', {}, None)
+
+        cases = (
+            (0, {'side_effect': http_error(404)}),
+            (1, {'side_effect': http_error(403)}),
+            (1, {'side_effect': http_error(503)}),
+            (1, {'side_effect': urllib.error.URLError('offline')}),
+            (1, {'return_value': DroppedResponse()}),
+        )
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            state_root, _ = self.set_up_portfolio(Path(tmp))
+            state, events, _ = portfolio_paths(state_root, 'crypto', 'BTCUSDT')
+            before = (state.read_bytes(), events.read_bytes())
+            args = argparse.Namespace(
+                state_root=state_root, retrieval_date=date(2026, 9, 3), synthetic_demo=True,
+            )
+            for expected, behaviour in cases:
+                with self.subTest(expected=expected, behaviour=behaviour):
+                    with mock.patch.object(daily_paper.urllib.request, 'urlopen', **behaviour):
+                        self.assertEqual(auto_update(args), expected)
+                    self.assertEqual(before, (state.read_bytes(), events.read_bytes()))
 
     def test_fetch_archive_builds_official_urls(self):
         calls = []

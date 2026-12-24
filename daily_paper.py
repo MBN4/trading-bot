@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import http.client
 import json
 import subprocess
 import sys
@@ -29,6 +30,10 @@ OFFICIAL_BASE = "https://data.binance.vision/data/spot/daily/klines/BTCUSDT/1d"
 
 class OperatorError(Exception):
     pass
+
+
+class NotYetPublished(OperatorError):
+    """The official archive or checksum does not exist yet (HTTP 404)."""
 
 
 def sha256(path: Path) -> str:
@@ -188,10 +193,13 @@ def download(url: str, dest: Path, *, timeout: int = 60) -> None:
             handle.write(response.read())
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
-            raise OperatorError(f"Not yet published by Binance Public Data: {url}") from exc
+            raise NotYetPublished(f"Not yet published by Binance Public Data: {url}") from exc
         raise OperatorError(f"Download failed ({exc.code}) for {url}") from exc
     except urllib.error.URLError as exc:
         raise OperatorError(f"Download failed for {url}: {exc.reason}") from exc
+    except (OSError, http.client.HTTPException) as exc:
+        # For example a timeout or dropped connection while reading the body.
+        raise OperatorError(f"Download failed for {url}: {type(exc).__name__}: {exc}") from exc
 
 
 def fetch_archive(day: date, dest_dir: Path) -> tuple[Path, Path]:
@@ -417,7 +425,13 @@ def auto_update(args: argparse.Namespace) -> int:
                 "reason": str(exc),
                 "requested_date": expected_day.isoformat(),
             }, indent=2))
-            return 0
+            if isinstance(exc, NotYetPublished):
+                return 0
+            # Any other download failure must fail the run, so that the
+            # scheduled workflow raises its failure issue instead of
+            # looking like a normal "nothing published yet" day.
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
         return perform_update(
             state_root=state_root,
             archive=archive,

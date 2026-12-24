@@ -43,7 +43,7 @@ The account must be dedicated to this agent. Do not manually place orders or hol
    PYPSX_API_SECRET_KEY=your_paper_secret
    ```
 
-   Optionally add `PSX_AGENT_ALERT_WEBHOOK_URL=https://...` to that same private file. The agent POSTs JSON alerts (`source`, `event`, `message`, `at`, `text`, and event details) to that URL when it halts, rejects or ambiguously submits an order, or a paper order ends without a fill. Alert delivery is best-effort: failures are logged to stderr and never change trading state. Keep the URL private if it embeds a token; never commit it or paste it into chat.
+   Optionally add `PSX_AGENT_ALERT_WEBHOOK_URL=https://...` to that same private file. The agent POSTs JSON alerts (`source`, `event`, `message`, `at`, `text`, and event details) to that URL when it halts, rejects or ambiguously submits an order, or a paper order ends without a fill. In continuous `run` mode it also alerts after 3 consecutive failed cycles for any reason (for example a rejected key, a provider outage, or revised price history), reminds you every 6 hours while the failures continue, and reports recovery. Alert delivery is best-effort: failures are logged to stderr and never change trading state. Keep the URL private if it embeds a token; never commit it or paste it into chat.
 
 3. List paper accounts and copy the intended account ID. This command reads the local environment file if you run it in a shell that has sourced it:
 
@@ -520,7 +520,7 @@ Everything above can also be run unattended, instead of by hand every day. This 
 python3 daily_paper.py auto-update --state-root paper_portfolios
 ```
 
-If Binance has not published the next archive yet, this is a normal, non-error no-op (`"fetched": false`, exit code `0`) — run it again later or on the next scheduled run. The manual `update` subcommand also accepts `--yes` to skip the prompt if you already have the archive and checksum files and just want to script the confirmation step yourself.
+If Binance has not published the next archive yet, this is a normal, non-error no-op (`"fetched": false`, exit code `0`) — run it again later or on the next scheduled run. Any other download failure (for example a timeout, or an HTTP 403 or 503) exits `1` without changing the portfolio, so the scheduled workflow raises its failure issue; the next successful run closes it. The manual `update` subcommand also accepts `--yes` to skip the prompt if you already have the archive and checksum files and just want to script the confirmation step yourself.
 
 A ready-to-use GitHub Actions workflow is included at `.github/workflows/daily-btcusdt-paper-update.yml`: it runs five times a day (06:17, 10:43, 13:29, 16:51 and 19:37 UTC; GitHub often starts scheduled runs many hours late or drops them, so the extra runs are backups that change nothing if the candle is already committed), calls `daily_paper.py auto-update --yes`, and persists `paper_portfolios/` and `data/real/` between runs with `actions/cache` (not by committing them — both remain git-ignored runtime state and licensed market data, same as in manual operation). Before it can do anything, complete the existing one-time local `init` from "Advanced manual reference" below and seed that cache once; the workflow file's header comment explains how. Review every run's `progress` output periodically — automating the daily step does not automate reading the result or deciding what to do with it.
 

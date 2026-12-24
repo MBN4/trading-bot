@@ -82,6 +82,36 @@ The account must be dedicated to this agent. Do not manually place orders or hol
 
 No PSX-specific out-of-sample evaluation has been completed. This paper runtime is a software milestone only; it does not establish edge or profitability and does not unlock live trading.
 
+### PSX historical test
+
+`psx_backtest.py` runs the test frozen in [PSX_TEST_PLAN.md](PSX_TEST_PLAN.md). It is offline: it reads a local folder, never downloads data, and never places orders. It has only been run on synthetic data. Do not load real PSX history until permission to store and use it is documented.
+
+Try it with fake data (results are never evidence):
+
+```bash
+python3 make_psx_demo.py /tmp/psx-demo
+python3 psx_backtest.py check --data /tmp/psx-demo --out /tmp/psx-demo-results
+python3 psx_backtest.py develop --data /tmp/psx-demo --out /tmp/psx-demo-results
+python3 psx_backtest.py confirm --data /tmp/psx-demo --out /tmp/psx-demo-results
+```
+
+The last stage is `holdout`. It runs only rules that passed `confirm`, and only once: if it is interrupted, it stays locked and needs a documented review. `develop` and `confirm` also refuse to overwrite a result, and every stage discards later prices before calculating anything. Do not delete result files to rerun a stage.
+
+The dataset folder (`data/psx/` by default, ignored by Git) contains:
+
+| File | Columns or content |
+|---|---|
+| `manifest.json` | `kind`, `provider`, `permission`, `retrieved_on`, optional `excluded` (symbol to data-quality reason), and `files` (path to SHA-256) |
+| `symbols.csv` | `symbol,ordinary` (`1` for ordinary shares, delisted ones included) |
+| `prices/SYMBOL.csv` | `date,open,high,low,close,volume,factor`: split-adjusted prices, raw share volume, and `factor` = adjusted price / raw price |
+| `dividends.csv` | `symbol,ex_date,amount`: raw cash per share, not used to adjust prices |
+| `price_limits.csv` | `date,percent,rupees`: daily price limit in force from each date |
+| `tbills.csv` | `date,annual_percent`: Treasury bill yield known from each date |
+
+The price-limit history and Treasury bill yields must come from verified sources; the program refuses to guess them.
+
+Mechanics the plan leaves open, fixed before any real data was seen: each buy uses 1/30 of the portfolio (or 1/N if fewer shares qualify), limited by cash; continuing holdings are not rebalanced at year end; a share must have traded in the last 10 sessions to enter a yearly list; one that stops trading for good is written off after 30 sessions; positions still open at the end are valued at the last close.
+
 > **Official forward record:** the GitHub Actions portfolio is the official record. The earlier laptop portfolio is separate and does not count toward the 90-observation gate. Current official counts require access to the Actions state; run `python3 daily_paper.py progress --state-root paper_portfolios` or read the `Show gate progress` step of the latest successful workflow run. Counts change over time.
 
 ## Forward paper portfolios

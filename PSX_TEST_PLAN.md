@@ -1,9 +1,8 @@
 # PSX historical test plan
 
-**Status: DRAFT, 2026-12-24. Not approved and not frozen.** No PSX price
-history has been downloaded or evaluated. The plan freezes when the owner
-approves it and it is merged to `main`. After that, no rule, period, cost or
-pass mark may change in response to results.
+**Status: approved by the owner on 2026-12-24 and frozen on merge to `main`.**
+No PSX price history had been downloaded or evaluated at that point. No rule,
+period, cost or pass mark may change in response to results.
 
 ## Question
 
@@ -87,8 +86,10 @@ holdout stays sealed.
 | Moderate | 0.35% | 0.35% |
 | High | 0.50% | 0.50% |
 
-These are planning assumptions. Check them against the current PSX, CDC and
-broker schedules before freezing. Also report results after 15% capital gains
+These are planning assumptions. Before freezing they were compared only with
+secondary fee guides (0.15% minimum broker commission for shares of PKR 20 and
+above, 0.0036% CDC fee, plus smaller charges); the official schedules could not
+be opened. Also report results after 15% capital gains
 tax.
 
 ## Comparisons

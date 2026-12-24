@@ -110,6 +110,8 @@ securities automatically.
 
 Compare results with cash and cost-matched buy-and-hold on unseen PSX data.
 The approved method and pass marks are in [PSX_TEST_PLAN.md](PSX_TEST_PLAN.md).
+`psx_backtest.py` implements it and has run on synthetic data only. Real data
+waits for documented permission; no PSX downloader exists yet.
 
 **Done when:** the process starts at boot, runs unattended through trading
 sessions, and remains stable through restarts, duplicate data, missing/stale

@@ -1,11 +1,6 @@
 # Trading agent: research and paper trading
 
-**Project status updated 2026-12-10:** PSX paper runtime implementation is
-merged to `main` (PR #12). It is not configured or running yet: the current
-environment has no pyPSX paper credentials, selected account, or initialized
-agent state. A blank credentials file with owner-only permissions is prepared
-at `~/.config/trading-bot/psx-paper.env`. Setup continues after the owner
-creates a pyPSX paper account/key and chooses a symbol.
+**Current status, next steps and known limits are in [CLAUDE.md](CLAUDE.md#current-status-snapshot-2026-12-24).** In short, as of 2026-12-24: the PSX paper agent is running on the owner's machine, the PSX historical test is built but waiting for permission to use real data, the BTCUSDT forward test continues in GitHub Actions, and there is no live trading.
 
 This repository currently provides historical walk-forward research and persistent forward paper portfolios. It does **not** place live orders. The requested target is an unattended PSX paper agent that fetches data, evaluates signals, applies risk limits, simulates/submits paper orders, reconciles results, and recovers or alerts without daily manual commands. Its implementation stages are tracked in [AGENT_ROADMAP.md](AGENT_ROADMAP.md). No trading system can guarantee profits or be fully trained for future market conditions.
 
@@ -22,7 +17,7 @@ The account must be dedicated to this agent. Do not manually place orders or hol
 ### Configure and start
 
 1. Create a pyPSX paper account and paper API key. Keep the secret on your machine; never paste it into chat or commit it to Git. pyPSX documents paper keys and authentication in its [authentication guide](https://docs.pypsx.com/authentication/).
-2. The current setup already has an empty environment file with owner-only permissions. On that machine, edit it with:
+2. On the owner's machine the environment file already exists. Edit it with:
 
    ```bash
    nano ~/.config/trading-bot/psx-paper.env

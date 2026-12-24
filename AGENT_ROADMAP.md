@@ -58,7 +58,8 @@ and end-to-end paper observation are pending.**
 `psx_paper_agent.py` and `deploy/trading-bot-psx-paper.service` implement a
 single-symbol unattended paper loop for the pyPSX paper API. It uses a local
 PKR 500 ledger, fixed SMA 5/20 signals (other windows are rejected), fresh-quote
-checks, LIMIT paper orders, durable order intents, restart reconciliation,
+checks, a 3% close-to-close daily-loss block on new buys, LIMIT paper orders,
+durable order intents, restart reconciliation,
 checksummed state, a process lock, and fail-closed behavior. The API host is
 hard-coded to the paper host and only `PK_` credentials are accepted. README
 documents local setup.
